@@ -25,8 +25,10 @@ Those answers are saved to laststate.json.gz, so this works after a restart of t
 Run tools/fetch_assets.py once first to get the map image, vehicle pictures and icons.
 """
 import argparse
+import collections
 import datetime
 import gzip
+import hashlib
 import http.server
 import io
 import json
@@ -71,6 +73,63 @@ POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
 # ---- FRM access with a short cache ------------------------------------------------------------
 _cache, _cache_lock = {}, threading.Lock()
 _ep_locks = {ep: threading.Lock() for ep in ALLOWED}
+
+# Compressed snapshots bound memory usage; clients whose base was evicted receive a full snapshot.
+_factory_versions, _factory_lock = collections.OrderedDict(), threading.Lock()
+
+
+def factory_delta(body, since):
+    version = hashlib.sha256(body).hexdigest()
+    full = gzip.compress(body, compresslevel=5, mtime=0)
+    with _factory_lock:
+        previous = _factory_versions.get(since)
+        _factory_versions[version] = full
+        _factory_versions.move_to_end(version)
+        while len(_factory_versions) > 16:
+            _factory_versions.popitem(last=False)
+    if previous is None:
+        return full, version, False
+    try:
+        def index(records):
+            if not isinstance(records, list):
+                raise ValueError("factory snapshot is not a list")
+            result = {}
+            for record in records:
+                if not isinstance(record, dict) or not isinstance(record.get("ID"), str) or record["ID"] in result:
+                    raise ValueError("factory records need unique string IDs")
+                result[record["ID"]] = record
+            return result
+        after = index(json.loads(body))
+        before = after if since == version else index(json.loads(gzip.decompress(previous)))
+    except (ValueError, UnicodeDecodeError) as e:
+        print(f"getFactory delta unavailable: {e}", flush=True)
+        return full, version, False
+    if since == version:
+        delta = {"changed": [], "added": [], "removed": []}
+    else:
+        def same(a, b):
+            if type(a) is not type(b):
+                return False
+            if isinstance(a, dict):
+                return a.keys() == b.keys() and all(same(v, b[k]) for k, v in a.items())
+            if isinstance(a, list):
+                return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+            return a == b
+        changed = []
+        for key, b in after.items():
+            if key not in before:
+                continue
+            a = before[key]
+            updated = {k: v for k, v in b.items() if k not in a or not same(a[k], v)}
+            removed = [k for k in a if k not in b]
+            if updated or removed:
+                changed.append({"id": key, "set": updated, "unset": removed})
+        delta = {"changed": changed, "added": [v for k, v in after.items() if k not in before],
+                 "removed": [k for k in before if k not in after]}
+        if list(before) != list(after):
+            delta["order"] = list(after)
+    packed = gzip.compress(json.dumps(delta, separators=(",", ":")).encode(), compresslevel=5, mtime=0)
+    return (packed, version, True) if len(packed) < len(full) else (full, version, False)
 
 
 # ---- last known state: what FRM last answered, for when it's down -----------------------------
@@ -1247,16 +1306,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def proxy(self, endpoint, query=""):
         if endpoint not in ALLOWED:
             return self.send_error(404)
+        params = urllib.parse.parse_qs(query)
         try:   # ?max_age=N: an older copy is fine (e.g. the Overview reusing what the history recorder fetched)
-            max_age = min(60.0, float(urllib.parse.parse_qs(query)["max_age"][0]))
+            max_age = min(60.0, float(params["max_age"][0]))
         except (KeyError, ValueError):
             max_age = None
         status, body, stale = frm(endpoint, max_age)
         # X-Stale: FRM isn't answering and this is what it last said (unix time); X-Down-Since: when it stopped
-        self.send_body(status, body, {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else None)
+        headers = {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else {}
+        compressed = endpoint == "getFactory" and status == 200 and "delta" in params
+        if compressed:
+            body, version, is_delta = factory_delta(body, params["delta"][0])
+            headers["X-Factory-Version"] = version
+            if is_delta:
+                headers["X-Factory-Delta"] = "1"
+        self.send_body(status, body, headers, compressed=compressed)
 
-    def send_body(self, status, body, headers=None):
-        body = gzip.compress(body, compresslevel=5, mtime=0)
+    def send_body(self, status, body, headers=None, *, compressed=False):
+        if not compressed:
+            body = gzip.compress(body, compresslevel=5, mtime=0)
         self.send_response(status)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
