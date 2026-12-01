@@ -1289,47 +1289,77 @@ function renderStats() {
 // maxAge (s): accept a copy server.py fetched up to that long ago instead of asking FRM again
 // stale: the game server isn't answering and server.py handed back the last state it reported ({ at, since } in ms)
 let stale = null;
-let factorySnapshot = null, factoryRequest = 0, factoryApplied = 0;
-async function getJSON(ep, maxAge) {
-  const isFactory = ep === "getFactory", base = isFactory ? factorySnapshot : null, request = isFactory ? ++factoryRequest : 0;
-  const params = new URLSearchParams();
-  if (maxAge) params.set("max_age", maxAge);
-  if (isFactory) params.set("delta", base?.version || "0");
+const DELTA_ENDPOINTS = new Set(["getFactory", "getExtractor", "getGenerators", "getCables", "getPowerPoles", "getPowerUsage",
+  "getTrainRails", "getVehiclePaths", "getSchematics", "getRecipes", "getPowerSlug", "getResourceNode", "getArtifacts",
+  "getStorageInv", "getTruckStation", "getTrainStation", "getDroneStation", "getVehicles", "getTrains", "getDrone"]);
+const snapshots = new Map();
+async function fetchSnapshot(path, params, objectMode = false) {
+  if (!snapshots.has(path)) snapshots.set(path, { snapshot: null, request: 0, applied: 0 });
+  const state = snapshots.get(path), base = state.snapshot, request = ++state.request;
+  params.set("delta", base?.version || "0");
   const query = params.toString();
-  const r = await fetch("/api/" + ep + (query ? "?" + query : ""), { cache: "no-store" });
+  const r = await fetch(path + "?" + query, { cache: "no-store" });
   let j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
-  if (isFactory) {
-    if (r.headers.get("X-Factory-Delta") === "1") {
-      try {
-        if (!base) throw new Error("Missing factory snapshot");
+  if (r.headers.get("X-Delta") === "1" || r.headers.get("X-Factory-Delta") === "1") {
+    try {
+      if (!base) throw new Error("Missing snapshot");
+      if (objectMode) {
+        const next = { ...base.data, ...j.set };
+        for (const key of j.unset) delete next[key];
+        for (const [key, changes] of Object.entries(j.arrays)) {
+          if (!Array.isArray(next[key])) throw new Error("Invalid snapshot array");
+          const array = next[key].slice();
+          for (const [i, value] of changes) {
+            if (!Number.isInteger(i) || i < 0 || i >= array.length) throw new Error("Invalid snapshot index");
+            array[i] = value;
+          }
+          next[key] = array;
+        }
+        j = next;
+      } else {
+        const kind = path === "/api/getFactory" ? "factory machine" : "record";
         const records = new Map(base.data.map(m => [m.ID, m]));
-        for (const id of j.removed) if (!records.delete(id)) throw new Error("Unknown removed factory machine");
+        for (const id of j.removed) if (!records.delete(id)) throw new Error("Unknown removed " + kind);
         for (const change of j.changed) {
           const old = records.get(change.id);
-          if (!old) throw new Error("Unknown changed factory machine");
+          if (!old) throw new Error("Unknown changed " + kind);
           const next = { ...old, ...change.set };
           for (const key of change.unset) delete next[key];
           records.set(change.id, next);
         }
         for (const m of j.added) {
-          if (records.has(m.ID)) throw new Error("Duplicate factory machine");
+          if (records.has(m.ID)) throw new Error("Duplicate " + kind);
           records.set(m.ID, m);
         }
         const order = j.order || [...records.keys()];
         if (order.length !== records.size || new Set(order).size !== records.size || order.some(id => !records.has(id)))
-          throw new Error("Invalid factory order");
+          throw new Error("Invalid snapshot order");
         j = order.map(id => records.get(id));
-      } catch (e) {
-        if (request >= factoryApplied) { factorySnapshot = null; factoryApplied = request; }
-        throw e;
       }
+    } catch (e) {
+      if (request >= state.applied) { state.snapshot = null; state.applied = request; }
+      console.warn("Invalid snapshot delta for " + path, e);
+      throw e;
     }
-    if (request >= factoryApplied) {
-      const version = r.headers.get("X-Factory-Version");
-      factorySnapshot = version ? { version, data: j } : null;
-      factoryApplied = request;
-    }
+  }
+  if (request >= state.applied) {
+    const version = r.headers.get("X-Delta-Version") || r.headers.get("X-Factory-Version");
+    state.snapshot = version ? { version, data: j } : null;
+    state.applied = request;
+  }
+  return { r, data: j };
+}
+async function getJSON(ep, maxAge) {
+  const params = new URLSearchParams();
+  if (maxAge) params.set("max_age", maxAge);
+  let r, j;
+  if (DELTA_ENDPOINTS.has(ep)) ({ r, data: j } = await fetchSnapshot("/api/" + ep, params));
+  else {
+    const query = params.toString();
+    r = await fetch("/api/" + ep + (query ? "?" + query : ""), { cache: "no-store" });
+    j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
   }
   const at = r.headers.get("X-Stale");
   stale = at ? { at: at * 1000, since: (r.headers.get("X-Down-Since") || at) * 1000 } : null;
