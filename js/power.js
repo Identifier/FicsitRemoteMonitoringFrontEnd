@@ -14,12 +14,28 @@ const Power = (() => {
     running: { label: "Running", color: "var(--ok)", title: "Producing power" },
     idle:    { label: "Idle", color: "var(--muted)", title: "Fuelled, but nothing on the grid needs its power" },
   };
-  let groups = [], gens = [], usage = [], hist = null, timer = null, detailTimer = null, histTimer = null, netTimer = null, loaded = false;
+  let groups = [], gens = [], usage = [], machines = null, sinkValues = null, sinkStatus = "loading", hist = null;
+  let timer = null, detailTimer = null, histTimer = null, sinkTimer = null, loaded = false;
   const ui = (() => { try { return { range: 60, grid: "all", gq: "", ...JSON.parse(localStorage.getItem("pw.ui2") || "{}") }; } catch { return { range: 60, grid: "all", gq: "" }; } })();
   const saveUi = () => { try { localStorage.setItem("pw.ui2", JSON.stringify(ui)); } catch {} };
   let chart, battChart, unitTable, map, selGen = null, selSw = null, sideShown = null;
+  let hideGridTip = () => {}, refreshGridTip = () => {};
+  let tilePointer = null;
   const root = $("tab-power");
   const mw = v => `${v < 0 ? "−" : ""}${fmtNum(Math.abs(v), Math.abs(v) < 100 ? 1 : 0)} <small>MW</small>`;
+
+  function hideTileTip() {
+    tilePointer = null;
+    if (cargoPop.dataset.powerTile) { delete cargoPop.dataset.powerTile; hideCargoPop(); }
+  }
+  function refreshTileTip() {
+    if (!tilePointer) return;
+    const tile = document.elementFromPoint(tilePointer.x, tilePointer.y)?.closest("#wTiles .tile");
+    if (!tile || root.hidden) return hideTileTip();
+    const lines = tile.dataset.tip.split("\n").map(line => Pop.note(esc(line), line.startsWith("⚠") ? (tile.classList.contains("bad") ? "bad-text" : "warn-text") : "")).join("");
+    cargoPop.dataset.clip = ""; cargoPop.dataset.powerTile = "1";
+    showPopAt(Pop.head(tile.querySelector(".t-label").textContent.trim()) + lines + Pop.note(esc(tile.dataset.action)), tilePointer.x, tilePointer.y);
+  }
 
   // ---- data ----------------------------------------------------------------------------------
   // the selected grid, or (All grids) every grid added together; batteries weighted by capacity
@@ -131,10 +147,19 @@ const Power = (() => {
   }
   async function pollDetail() {
     const [g, u, p] = await Promise.allSettled([getJSON("getGenerators"), getJSON("getPowerUsage"), Production.snapshot(20)]);
-    if (p.status === "fulfilled") fuelScale = p.value.items.fuelScale || new Map();
+    if (p.status === "fulfilled") { fuelScale = p.value.items.fuelScale || new Map(); machines = p.value.machines; }
+    else machines = null;
     if (g.status === "fulfilled") { fuelOf = Production.fuelPicker(g.value); gens = g.value.map(fromGen); }
     if (u.status === "fulfilled") usage = u.value;
-    sortGroups(); render();
+    sortGroups(); render(); refreshGridTip();
+  }
+  async function pollSinkValues() {
+    try {
+      const list = await getJSON("getSinkList", 300);
+      sinkValues = new Map(list.map(x => [x.Name, x.Points]));
+      sinkStatus = "ready";
+    } catch (e) { sinkValues = null; sinkStatus = "unavailable"; }
+    refreshGridTip();
   }
 
   // ---- power switches: what's on each side --------------------------------------------------
@@ -233,7 +258,7 @@ const Power = (() => {
       (g && pi.MaxPowerConsumed > 0 && pi.PowerConsumed === 0 && !g.PowerProduction && !g.PowerCapacity));
   };
   const usePop = u => { const pi = u.PowerInfo || {}, off = noPower(pi), on = pi.PowerConsumed > 0.11;
-    return Pop.head(u.Name, { id: shortId(u.ID), sub: "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
+    return Pop.head(u.Name, { id: shortId(u.ID), sub: u.PlayerName ? esc(u.PlayerName) : "uses power", status: off ? "No power" : on ? "Drawing power" : "Idle",
                               color: off ? "var(--bad)" : on ? POWER_COLOR : "var(--muted)" }) + Pop.powerWhy(pi) +
       Pop.sec("Power") + Pop.row("Drawing", Pop.mw(pi.PowerConsumed || 0, pi.MaxPowerConsumed)) + Pop.grid(pi.CircuitID) + Pop.where(u.location); };
 
@@ -261,19 +286,23 @@ const Power = (() => {
     const maxOver = !unk && g.PowerMaxConsumed > cap;
     const hasBatt = g.BatteryCapacity > 0;
     const flow = g.BatteryInput - g.BatteryOutput;
+    const consumptionTip = unk ? "Capacity not reported" : `${pct(load * 100)} of present capacity`;
+    const capacityTip = unk ? "No generators, and FRM reports 0" : g.PowerCapacity ? "Present capacity if every fuelled generator ran flat out" : "The generators' own capacity (FRM reports 0)";
+    const headroomTip = headroom == null ? "Unknown without capacity" : headroom >= 0 ? "Present capacity − present consumption" : hasBatt && g.BatteryPercent > 0 ? "⚠ over present capacity — batteries are covering it" : "⚠ over present capacity";
+    const maxTip = `${max ? `${pct(maxLoad * 100)} of` : "over"} max capacity${maxOver ? `\n⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once` : " if every machine ran at once"}`;
+    const batteryTip = !hasBatt ? "No Power Storage on this grid" : `${fmtNum(g.BatteryPercent / 100 * g.BatteryCapacity, 1)} MWh of ${fmtNum(g.BatteryCapacity)} MWh (${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${g.BatteryTimeFull ?? ""}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${g.BatteryTimeEmpty ?? ""}`})`;
     $("wTiles").innerHTML = `
-      <div class="tile click" data-jump="wUseCard" title="Show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
-        <div class="t-sub">${unk ? "capacity not reported" : `${bar(load, loadColor)}${pct(load * 100)} of present capacity`}</div></div>
-      <div class="tile click" data-jump="wGenCard" title="Show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div><div class="t-sub">what generators put out now</div></div>
-      <div class="tile click" data-jump="wGensCard" title="Show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div><div class="t-sub">${unk ? "no generators, and FRM reports 0" : g.PowerCapacity ? "present capacity if every fuelled generator ran flat out" : "the generators' own capacity (FRM reports 0)"}</div></div>
-      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" title="Show power over time"><div class="t-label">Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div>
-        <div class="t-sub">${headroom == null ? "unknown without capacity" : headroom >= 0 ? "present capacity − present consumption" : hasBatt && g.BatteryPercent > 0 ? `<span class="bad-text">⚠ over present capacity — batteries are covering it</span>` : `<span class="bad-text">⚠ over present capacity</span>`}</div></div>
-      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" title="Show max consumption by building type (lighter bars)"><div class="t-label">Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
-        <div class="t-sub">${bar(maxLoad, maxLoadColor)}${max ? `${pct(maxLoad * 100)} of` : "over"} max capacity${maxOver ? `<br><span class="warn-text">⚠ ${fmtNum(g.PowerMaxConsumed - cap)} MW over present capacity if everything runs at once</span>` : " if every machine ran at once"}</div></div>
-      <div class="tile click" data-jump="wGensCard" title="Show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div><div class="t-sub">theoretical maximum capacity of every connected generator</div></div>
-      <div class="tile click" data-jump="wChartCard" title="Show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)} <small>of ${fmtNum(g.BatteryCapacity)} MWh</small></div>
-        <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}${flow < -0.05 ? `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}` : g.BatteryPercent >= 99.95 ? "full" : flow < 0.05 ? "idle" : flow > 0 ? `charging ${fmtNum(flow, 1)} MW · full in ${esc(g.BatteryTimeFull)}` : `draining ${fmtNum(-flow, 1)} MW · empty in ${esc(g.BatteryTimeEmpty)}`}</div>`
-        : `<div class="t-val muted">none</div><div class="t-sub">no Power Storage on this grid</div>`}</div>`;
+      <div class="tile click" data-jump="wUseCard" data-tip="${esc(consumptionTip)}" data-action="Click to show what's using the power"><div class="t-label">Consumption</div><div class="t-val">${mw(g.PowerConsumed)}</div>
+        ${unk ? "" : `<div class="t-sub">${bar(load, loadColor)}</div>`}</div>
+      <div class="tile click" data-jump="wGenCard" data-tip="What generators put out now" data-action="Click to show what's generating the power"><div class="t-label">Production</div><div class="t-val">${mw(g.PowerProduction)}</div></div>
+      <div class="tile click" data-jump="wGensCard" data-tip="${esc(capacityTip)}" data-action="Click to show every generator, with fuel and status"><div class="t-label">Capacity</div><div class="t-val">${unk ? `<span class="muted">–</span>` : mw(cap)}</div></div>
+      <div class="tile click${headroom < 0 ? " bad" : ""}" data-jump="wChartCard" data-tip="${esc(headroomTip)}" data-action="Click to show power over time"><div class="t-label">${headroom < 0 ? `<span class="bad-text">⚠</span> ` : ""}Headroom</div><div class="t-val">${headroom == null ? `<span class="muted">–</span>` : mw(headroom)}</div></div>
+      <div class="tile click${maxOver ? " warn" : ""}" data-jump="wUseCard" data-tip="${esc(maxTip)}" data-action="Click to show max consumption by building type (lighter bars)"><div class="t-label">${maxOver ? `<span class="warn-text">⚠</span> ` : ""}Max consumption</div><div class="t-val">${mw(g.PowerMaxConsumed)}</div>
+        <div class="t-sub">${bar(maxLoad, maxLoadColor)}</div></div>
+      <div class="tile click" data-jump="wGensCard" data-tip="Theoretical maximum capacity of every connected generator" data-action="Click to show every generator, with fuel and status"><div class="t-label">Max capacity</div><div class="t-val">${mw(max)}</div></div>
+      <div class="tile click" data-jump="wChartCard" data-tip="${esc(batteryTip)}" data-action="Click to show battery charge over time"><div class="t-label">Batteries</div>${hasBatt ? `<div class="t-val">${pct(g.BatteryPercent)}</div>
+        <div class="t-sub">${bar(g.BatteryPercent / 100, "var(--s3)")}</div>` : `<div class="t-val muted">none</div>`}</div>`;
+    if (tilePointer) requestAnimationFrame(refreshTileTip);
     const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
@@ -285,9 +314,40 @@ const Power = (() => {
   function renderGrids() {
     $("wGridGroup").style.display = groups.length > 1 ? "" : "none";   // one grid: nothing to choose
     const all = allGrids();
-    setSeg($("wGrids"), segControl("grid", [{ v: "all", label: `All grids <span class="n">(${mwPair(all)})</span>`, title: "present consumption / present capacity" },
-      ...groups.map(g => ({ v: String(g.CircuitGroupID), label: `${g.FuseTriggered ? "⚠ " : ""}${esc(gridName(g))}`,
-        title: "present consumption / present capacity" }))], o => o.v === String(grid().CircuitGroupID)));
+    setSeg($("wGrids"), segControl("grid", [{ v: "all", label: `All grids <span class="n">(${mwPair(all)})</span>` },
+      ...groups.map(g => ({ v: String(g.CircuitGroupID), label: `${g.FuseTriggered ? "⚠ " : ""}${esc(gridName(g))}` }))],
+      o => o.v === String(grid().CircuitGroupID)));
+    for (const b of $("wGrids").querySelectorAll("button")) b.setAttribute("aria-describedby", "wGridTip");
+  }
+
+  function gridPop(g) {
+    const list = (entries, render) => entries.slice(0, 3).map(render).join("") +
+      (entries.length > 3 ? Pop.note(`${fmtNum(entries.length - 3)} more...`) : "");
+    const section = (title, entries, status = "ready") => status === "ready" && !entries.length ? "" : Pop.sec(title) +
+      (status !== "ready" ? Pop.note(status === "loading" ? "Loading…" : "Unavailable") :
+        list(entries, e => Pop.note(icon(e.type, "icon sm") + esc(e.name), "")));
+    const stations = (list, type) => list.filter(s => s.Name && s.Name !== "None" && onGrid(s.PowerInfo, g))
+      .map(s => ({ name: s.Name, type })).sort((a, b) => a.name.localeCompare(b.name));
+    const switches = PowerNet.switches.filter(s => (s.circuits || []).some(c => c >= 0 && (g.AssociatedCircuits || []).includes(c)))
+      .map(s => ({ name: s.SwitchTag || s.Name, type: s.Priority >= 0 ? "Priority Power Switch" : "Power Switch" }))
+      .filter(s => s.name && s.name !== "None" && !["Power Switch", "Priority Power Switch"].includes(s.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const names = new Set();
+    if (machines) for (const m of machines) if (onGrid({ CircuitID: m.circuitId, CircuitGroupID: m.circuit }, g))
+      for (const o of m.outputs) if (o.name && o.name !== "N/A") names.add(o.name);
+    const items = [...names].sort((a, b) => (sinkValues?.get(b) ?? -1) - (sinkValues?.get(a) ?? -1) || a.localeCompare(b));
+    const itemList = !machines ? Pop.sec("Produced items") + Pop.note("Unavailable") : !items.length ? "" :
+      Pop.sec("Produced items") +
+      (sinkStatus !== "ready" ? Pop.note(sinkStatus === "loading" ? "Item ranking loading…" : "Item ranking unavailable; showing alphabetical order") : "") +
+      list(items, n => Pop.note(icon(n, "icon sm") + esc(n), ""));
+    const cap = capOf(g), max = maxOf(g);
+    return Pop.head(gridLabel(g)) +
+      Pop.row("Presently:", `${fmtNum(g.PowerConsumed)}/${fmtNum(cap)} MW`, g.PowerConsumed > cap ? "warn-text" : "") +
+      Pop.row("Maximum:", `${fmtNum(g.PowerMaxConsumed)}/${fmtNum(max)} MW`, g.PowerMaxConsumed > max ? "warn-text" : "") +
+      section("Truck stations", stations(truckStations, "Truck Station"), stationStatus.truck) +
+      section("Train stations", stations(trainStations, "Train Station"), stationStatus.train) +
+      section("Drone ports", stations(dronePorts, "Drone Port"), stationStatus.drone) +
+      section("Power switches", switches, PowerNet.switchStatus || "loading") + itemList;
   }
 
   // ---- grid layout: start at the circuit with the generators and follow the switches outward
@@ -358,8 +418,10 @@ const Power = (() => {
     const byB = new Map();
     for (const u of usage) {
       if (!onGrid(u.PowerInfo, g) || !(u.PowerInfo.MaxPowerConsumed > 0)) continue;
-      const b = byB.get(u.Name) || { name: u.Name, n: 0, cur: 0, max: 0 };
-      b.n++; b.cur += u.PowerInfo.PowerConsumed || 0; b.max += u.PowerInfo.MaxPowerConsumed || 0; byB.set(u.Name, b);
+      const b = byB.get(u.Name) || { name: u.Name, n: 0, cur: 0, max: 0, players: new Set() };
+      b.n++; b.cur += u.PowerInfo.PowerConsumed || 0; b.max += u.PowerInfo.MaxPowerConsumed || 0;
+      if (u.PlayerName) b.players.add(u.PlayerName);
+      byB.set(u.Name, b);
     }
     let rows = [...byB.values()].sort((a, b) => b.cur - a.cur || b.max - a.max);
     if (rows.length > 11) {
@@ -368,7 +430,7 @@ const Power = (() => {
         cur: rest.reduce((a, r) => a + r.cur, 0), max: rest.reduce((a, r) => a + r.max, 0) });
     }
     hbars($("wUse"), rows.map(b => ({
-      label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.n} building${b.n === 1 ? "" : "s"}</span></span></span>`,
+      label: `<span class="with-icon">${b.other ? `<span class="icon sm"></span>` : icon(b.name, "icon sm")}<span>${esc(b.name)}<br><span class="muted sub">${b.players?.size ? [...b.players].map(esc).join(", ") : `${b.n} building${b.n === 1 ? "" : "s"}`}</span></span></span>`,
       value: b.cur, cap: b.max, text: `<b>${fmtNum(b.cur, b.cur < 10 ? 1 : 0)}</b> <span class="muted">/ ${fmtNum(b.max, b.max < 10 ? 1 : 0)} MW</span>`,
       title: `${b.name}: ${fmtNum(b.cur, 1)} MW now, ${fmtNum(b.max, 1)} MW if all ran at once`,
     })), { color: "var(--s2)", capColor: "var(--track)" });
@@ -405,14 +467,16 @@ const Power = (() => {
       for (const id of ids) { const x = hist.groups[id], v = x?.batt?.[i], c = x?.battCap?.[i] ?? capOf(id);
         if (v != null && c) { any = true; sum += v / 100 * c; } }
       return any ? sum : null; });
+    const tMax = Date.now() / 1000, tMin = tMax - ui.range * 60;
+    const coverage = hist.coverage ? (g.all ? hist.coverage.all : hist.coverage.groups[String(g.CircuitGroupID)] || []) : undefined;
     const s = (key, name, color, extra) => ({ key, name, color, values: h ? h[key] : [], ...extra });
-    chart.update(h ? { t: hist.t, interval: hist.interval, series: [
+    chart.update({ t: hist.t, tMin, tMax, coverage, interval: hist.interval, series: [
       s("cap", "Capacity", "var(--s3)"), s("prod", "Production", "var(--s1)"),
       s("cons", "Consumption", "var(--s2)", { area: true }), s("max", "Max consumption", "var(--s4)", { dash: true }),
-    ] } : null);
+    ] });
     $("wBatt").style.display = g.BatteryCapacity > 0 ? "" : "none";
-    if (g.BatteryCapacity > 0) battChart.update(h ? { t: hist.t, interval: hist.interval, yMax: g.BatteryCapacity,
-      series: [{ key: "stored", name: `Stored charge (of ${fmtNum(g.BatteryCapacity)} MWh)`, color: "var(--s3)", values: stored, area: true }] } : null);
+    if (g.BatteryCapacity > 0) battChart.update({ t: hist.t, tMin, tMax, coverage, interval: hist.interval, yMax: g.BatteryCapacity,
+      series: [{ key: "stored", name: `Stored charge (of ${fmtNum(g.BatteryCapacity)} MWh)`, color: "var(--s3)", values: stored, area: true }] });
   }
 
   // FRM's battery times are "HH:MM:SS" ("00:00:00" when not filling / draining)
@@ -438,7 +502,7 @@ const Power = (() => {
 
   function render() {
     if (!loaded || !groups.length) {
-      if (loaded) $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`;
+      if (loaded) { hideTileTip(); $("wTiles").innerHTML = `<p class="muted">No power grids in this world yet.</p>`; }
       return;
     }
     const g = grid();
@@ -472,13 +536,13 @@ const Power = (() => {
   // ---- markup + events ---------------------------------------------------------------------------
   function init() {
     root.innerHTML = `<div class="mt-left">
-      <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div>
-        <div class="seg-group right"><span class="lbl">History</span><span id="wRange"></span></div></div>
+      <div class="toolbar"><div class="seg-group" id="wGridGroup"><span class="lbl">Grid</span><span id="wGrids"></span></div></div>
       <div class="banner bad" id="wFuse"></div>
       <div class="tiles compact" id="wTiles"></div>
       <div class="pgrid">
         <div class="pcol">
-          <section class="card w-chart" id="wChartCard"><div class="card-head"><h2>Power &amp; batteries</h2><span class="hint">like the in-game power graph · hover for values</span></div>
+          <section class="card w-chart" id="wChartCard"><div class="card-head"><h2>Power &amp; batteries</h2><span class="hint">like the in-game power graph · hover for values</span>
+              <div class="seg-group right"><span id="wRange"></span></div></div>
             <div class="w-pb"><div class="w-graphs"><div id="wChart"></div><div id="wBatt"></div></div><div class="w-battpanel" id="wBattPanel"></div></div></section>
           <section class="card w-gens" id="wGensCard"><div class="card-head"><h2>Generators &amp; switches</h2><span class="hint" id="wUnitCount"></span>
               <button class="b" id="wUnitClear">Clear filters</button></div>
@@ -494,6 +558,39 @@ const Power = (() => {
         </div>
       </div></div>
       <section class="card map-panel w-map"><div id="wMap"></div></section>`;
+    const gridTip = document.createElement("div");
+    gridTip.className = "cargo-pop grid-pop"; gridTip.id = "wGridTip"; gridTip.setAttribute("role", "tooltip"); document.body.appendChild(gridTip);
+    let hideGridTipTimer = null, tipButton = null, tipHtml = "";
+    hideGridTip = () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; gridTip.style.display = "none"; tipButton = null; };
+    const deferHideGridTip = () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = setTimeout(hideGridTip, 150); };
+    const showGridTip = b => {
+      clearTimeout(hideGridTipTimer); hideGridTipTimer = null;
+      const g = b.dataset.v === "all" ? allGrids() : groups.find(x => String(x.CircuitGroupID) === b.dataset.v);
+      if (!g) return hideGridTip();
+      tipButton = b;
+      const html = gridPop(g), scroll = gridTip.scrollTop;
+      if (tipHtml !== html) { gridTip.innerHTML = tipHtml = html; gridTip.scrollTop = scroll; }
+      gridTip.style.display = "block"; gridTip.style.maxHeight = "";
+      const r = b.getBoundingClientRect(), below = innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = gridTip.offsetHeight > below && above > below;
+      gridTip.style.maxHeight = Math.max(40, up ? above : below) + "px";
+      const h = gridTip.offsetHeight;
+      gridTip.style.left = Math.max(8, Math.min(r.left, innerWidth - gridTip.offsetWidth - 8)) + "px";
+      gridTip.style.top = (up ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+    };
+    refreshGridTip = () => { if (tipButton && !hideGridTipTimer) tipButton.isConnected ? showGridTip(tipButton) : hideGridTip(); };
+    stationListeners.add(refreshGridTip);
+    const gridsEl = $("wGrids");
+    gridsEl.addEventListener("pointerover", e => { const b = e.target.closest('button[data-g="grid"]'); if (b && !b.contains(e.relatedTarget)) showGridTip(b); });
+    gridsEl.addEventListener("pointerleave", deferHideGridTip);
+    gridsEl.addEventListener("focusin", e => { const b = e.target.closest('button[data-g="grid"]'); if (b) showGridTip(b); });
+    gridsEl.addEventListener("focusout", deferHideGridTip);
+    gridTip.addEventListener("pointerenter", () => { clearTimeout(hideGridTipTimer); hideGridTipTimer = null; });
+    gridTip.addEventListener("pointerleave", deferHideGridTip);
+    root.addEventListener("keydown", e => { if (e.key === "Escape") hideGridTip(); });
+    $("wTiles").addEventListener("mousemove", e => { e.stopPropagation(); tilePointer = { x: e.clientX, y: e.clientY }; refreshTileTip(); });
+    $("wTiles").addEventListener("mouseleave", hideTileTip);
+    $("wTiles").addEventListener("click", hideTileTip);
     chart = new LineChart($("wChart"), { height: 260, unit: "MW", fill: true });
     battChart = new LineChart($("wBatt"), { height: 96, unit: "MWh", fmt: v => fmtNum(v, v < 100 ? 1 : 0), fill: true });
     const pillFor = r => { const st = unitStatus(r); return `<span class="pill" style="color:${st.color};background:color-mix(in srgb, ${st.color} 14%, transparent)" title="${st.title}">${st.label}</span>`; };
@@ -574,7 +671,7 @@ const Power = (() => {
         selGen = tr.dataset.gid; selSw = null; showSides(null); tr.classList.add("sel"); map.locate(selGen);
       }
     });
-    PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); } });
+    PowerNet.listeners.add(() => { if (loaded && groups.length) { renderLayout(grid()); renderUnits(grid()); refreshGridTip(); } });
 
     root.addEventListener("click", e => {
       const j = e.target.closest("[data-jump]");
@@ -600,12 +697,13 @@ const Power = (() => {
     show() {
       if (!chart) init();
       PowerNet.need();   // the switch and pole tables use the shared power network
-      poll(); pollDetail(); pollHistory();
+      poll(); pollDetail(); pollHistory(); pollSinkValues();
       timer = timer || every(poll, POLL_MS);
       detailTimer = detailTimer || every(pollDetail, DETAIL_MS);
       histTimer = histTimer || every(pollHistory, 5000);
+      sinkTimer = sinkTimer || every(pollSinkValues, 300000);
     },
-    hide() { [timer, detailTimer, histTimer, netTimer].forEach(stopPoll); timer = detailTimer = histTimer = netTimer = null; },
+    hide() { hideGridTip(); hideTileTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
     gridLabel,
     selectGrid,
   };
