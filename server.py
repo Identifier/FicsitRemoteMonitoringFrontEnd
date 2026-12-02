@@ -25,8 +25,10 @@ Those answers are saved to laststate.json.gz, so this works after a restart of t
 Run tools/fetch_assets.py once first to get the map tiles, vehicle pictures and icons.
 """
 import argparse
+import datetime
 import gzip
 import http.server
+import io
 import json
 import math
 import os
@@ -1277,6 +1279,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(ROOT), **kw)
 
+    def send_head(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if not (path in ("/", "/index.html", "/items.json") or re.fullmatch(r"/js/[a-z0-9-]+\.js", path)):
+            return super().send_head()
+        filename = ROOT / ("index.html" if path == "/" else path.lstrip("/"))
+        try:
+            f = filename.open("rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        with f:
+            modified = os.fstat(f.fileno()).st_mtime
+            if "If-Modified-Since" in self.headers and "If-None-Match" not in self.headers:
+                for fmt in ("%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT",
+                            "%a %b %d %H:%M:%S %Y", "%a, %d %b %Y %H:%M:%S %z",
+                            "%a, %d %b %Y %H:%M:%S"):
+                    try:
+                        since = datetime.datetime.strptime(self.headers["If-Modified-Since"], fmt)
+                    except ValueError:
+                        continue
+                    if since.tzinfo is None:
+                        since = since.replace(tzinfo=datetime.timezone.utc)
+                    last = datetime.datetime.fromtimestamp(modified, datetime.timezone.utc).replace(microsecond=0)
+                    if since.tzinfo is datetime.timezone.utc and last <= since:
+                        self.send_response(304)
+                        self.end_headers()
+                        return None
+                    break
+            body = gzip.compress(f.read(), compresslevel=5, mtime=0)
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(str(filename)))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", self.date_time_string(modified))
+        self.end_headers()
+        return io.BytesIO(body)
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         if path.startswith("/api/"):
@@ -1342,9 +1381,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def send_icon_fallback(self):
         body = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#8993a4" fill-opacity=".12" stroke="#8993a4" stroke-width="1.5"/><text x="16" y="24" fill="#8993a4" font-family="Arial,sans-serif" font-size="23" font-weight="600" text-anchor="middle">?</text></svg>'
+        body = gzip.compress(body, compresslevel=5, mtime=0)
         self._icon_fallback = True
         self.send_response(200)
         self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -1387,10 +1428,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_body(status, body, {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else None)
 
     def send_body(self, status, body, headers=None):
+        body = gzip.compress(body, compresslevel=5, mtime=0)
         self.send_response(status)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
