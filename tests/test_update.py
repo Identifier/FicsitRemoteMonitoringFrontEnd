@@ -36,6 +36,8 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 def git(cwd, *args):
+    if args and args[0] == "commit":
+        args = (*args, "-m", "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>")
     r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, creationflags=NO_WINDOW)
     if r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")

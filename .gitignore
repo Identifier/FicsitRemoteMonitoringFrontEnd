@@ -10,10 +10,12 @@ Thumbs.db
 # power/production history recorded by server.py
 history.json
 history.tmp
+history.sqlite3*
 
 # last known FRM answers (served while the game server is down)
 laststate.json.gz
 laststate.json.tmp
+laststate/
 
 # updater (zip installs): files the last update wrote, and a copy of what it replaced
 .update-files

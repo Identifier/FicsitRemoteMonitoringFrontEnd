@@ -6,7 +6,7 @@ Only published releases count (not drafts or pre-releases); commits pushed to ma
 - A copy downloaded as a zip downloads the release zip and copies its files over this folder. VERSION says which commit
   it is (GitHub fills it in when it builds the zip: .gitattributes export-subst). .update-files lists the files the last
   update wrote, so the next one can remove files a release dropped.
-Files the repo doesn't ship (history.json, laststate.json.gz, map-tiles/, img/) are never touched.
+Files the repo doesn't ship (history.sqlite3, history.json, laststate.json.gz, laststate/, map-tiles/, img/) are never touched.
 
 After updating, the server saves its state, starts the new version and exits. If the new version doesn't answer within
 RESTART_WAIT_S, the update is undone and the old server carries on.
@@ -23,6 +23,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -308,16 +309,31 @@ def _apply_git(sha):
 
 def _download(url):
     req = urllib.request.Request(url, headers={"User-Agent": "FICSIT-Monitor", "Accept": "application/vnd.github+json"})
-    with urlopen(req, timeout=60) as r:
-        data = r.read(MAX_ZIP + 1)
-    if len(data) > MAX_ZIP:
-        raise UpdateError("the release zip is too big")
-    return data
+    data = tempfile.TemporaryFile()
+    try:
+        size = 0
+        with urlopen(req, timeout=60) as r:
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_ZIP:
+                    raise UpdateError("the release zip is too big")
+                data.write(chunk)
+        data.seek(0)
+        return data
+    except BaseException:
+        data.close()
+        raise
 
 
-def _zip_files(data, sha):
-    """{relative path: bytes} from a GitHub release zip (everything sits in one top folder)."""
-    zf = zipfile.ZipFile(io.BytesIO(data))
+def _zip_files(data, sha, *, metadata_only=False):
+    """Validate a release zip and return relative paths mapped to bytes or archive member names."""
+    if not isinstance(data, zipfile.ZipFile):
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            return _zip_files(zf, sha, metadata_only=metadata_only)
+    zf = data
     names = [n for n in zf.namelist() if not n.endswith("/")]
     top = names[0].split("/")[0] + "/" if names else ""
     files = {}
@@ -326,10 +342,14 @@ def _zip_files(data, sha):
         parts = rel.split("/") if rel else []
         if not rel or any(p in ("", ".", "..") or ":" in p or "\\" in p for p in parts) or parts[0] in (".git", BACKUP.name, MANIFEST.name, TAG_FILE.name):
             raise UpdateError(f"the release zip has an unexpected file in it ({n})")
-        files[rel] = zf.read(n)
-    if files.get("VERSION", b"").decode("utf-8", "replace").strip() != sha:
+        files[rel] = n
+    if "VERSION" not in files:
         raise UpdateError("the downloaded zip isn't the release it should be (its VERSION doesn't match)")
-    return files
+    with zf.open(files["VERSION"]) as version:
+        version_data = version.read(4097)
+    if len(version_data) > 4096 or version_data.decode("utf-8", "replace").strip() != sha:
+        raise UpdateError("the downloaded zip isn't the release it should be (its VERSION doesn't match)")
+    return files if metadata_only else {rel: zf.read(name) for rel, name in files.items()}
 
 
 def _read(p):
@@ -342,7 +362,12 @@ def _read(p):
 def _apply_zip(url, sha, tag):
     if not url:
         raise UpdateError("the release has no zip")
-    files = _zip_files(_download(url), sha)
+    with _download(url) as archive, zipfile.ZipFile(archive) as zf:
+        return _install_zip(zf, sha, tag)
+
+
+def _install_zip(zf, sha, tag):
+    files = _zip_files(zf, sha, metadata_only=True)
     old_manifest, old_tag = _read(MANIFEST), _read(TAG_FILE)
     removed = {f for f in (old_manifest or "").splitlines() if f and f not in files and (ROOT / f).is_file()}
     shutil.rmtree(BACKUP, ignore_errors=True)
@@ -369,12 +394,16 @@ def _apply_zip(url, sha, tag):
                 saved.append(rel)
             else:
                 created.append(rel)
-        for rel, data in files.items():
+        for rel, name in files.items():
             p = ROOT / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_name(p.name + ".update-tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, p)
+            try:
+                with zf.open(name) as source, tmp.open("wb") as target:
+                    shutil.copyfileobj(source, target, length=65536)
+                os.replace(tmp, p)
+            finally:
+                tmp.unlink(missing_ok=True)
         for rel in removed:
             (ROOT / rel).unlink()
         MANIFEST.write_text("\n".join(sorted(files)) + "\n", encoding="utf-8")
