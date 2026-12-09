@@ -41,6 +41,8 @@ python server.py
 ```
 Then open http://localhost:8090. Leave the window open: closing it stops the monitor. The header shows **live** with a green light once it's talking to FRM.
 
+On Linux with glibc, the server limits malloc arenas and periodically returns free heap memory to the OS to reduce memory retention after request bursts.
+
 Options:
 - `--frm http://<host>:8080`, or set `FRM_URL`, if FRM runs on another machine.
 - `--host 0.0.0.0` to open the dashboard from other devices on your network (http://<this PC's address>:8090). Windows may ask to allow Python through the firewall: allow it on private networks.
