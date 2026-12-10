@@ -26,7 +26,9 @@ Run tools/fetch_assets.py once first to get the map tiles, vehicle pictures and 
 """
 import argparse
 import collections
+import ctypes
 import datetime
+import gc
 import gzip
 import hashlib
 import http.server
@@ -36,6 +38,7 @@ import math
 import os
 import pathlib
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -70,6 +73,28 @@ OFFLINE_RETRY_S = 5   # while FRM is down: check this often whether it's back (p
 KEEP_S = 24 * 3600
 POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
 WIKI_IMAGES = json.loads((ROOT / "wiki-images.json").read_text(encoding="utf-8"))
+
+
+def configure_memory_reclamation():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        mallopt, malloc_trim = libc.mallopt, libc.malloc_trim
+    except (OSError, AttributeError) as e:
+        print(f"glibc memory reclamation unavailable: {e}", file=sys.stderr, flush=True)
+        return None
+    if not mallopt(-8, 2):  # M_ARENA_MAX
+        print("could not limit glibc malloc arenas", file=sys.stderr, flush=True)
+    return malloc_trim
+
+
+def reclaim_memory(malloc_trim):
+    while True:
+        gc.collect()
+        if malloc_trim is not None:
+            malloc_trim(0)
+        time.sleep(10)
 
 
 # ---- FRM access with a short cache ------------------------------------------------------------
@@ -1570,6 +1595,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    malloc_trim = configure_memory_reclamation()
+    threading.Thread(target=reclaim_memory, args=(malloc_trim,), daemon=True).start()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--host", default="127.0.0.1", help="interface to listen on (0.0.0.0 = all, for LAN access)")
