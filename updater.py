@@ -12,6 +12,7 @@ After updating, the server saves its state, starts the new version and exits. If
 RESTART_WAIT_S, the update is undone and the old server carries on.
 A failed check (no network, GitHub down or rate-limited) only prints a line on the console; the site isn't affected.
 """
+import gzip
 import io
 import json
 import os
@@ -414,8 +415,9 @@ def _restart(undo, tag, sha):
                 why_failed = f"the new version stopped at start (exit code {child.returncode})"
                 break
             try:
-                with urllib.request.urlopen(_cfg["url"] + "/update/status", timeout=2) as r:
-                    if json.load(r).get("boot") == token:
+                req = urllib.request.Request(_cfg["url"] + "/update/status", headers={"Accept-Encoding": "gzip"})
+                with urllib.request.urlopen(req, timeout=2) as r:
+                    if json.loads(gzip.decompress(r.read())).get("boot") == token:
                         log(f"updated to {tag}; the new server took over (this one is done)")
                         sys.stdout.flush()
                         os._exit(0)

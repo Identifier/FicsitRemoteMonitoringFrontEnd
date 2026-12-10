@@ -223,10 +223,11 @@ const Logistics = {
   async poll() {
     try {
       // ?bg=1: only a page in the background is asking, so the server works the networks out less often
-      const r = await fetch("/logistics" + (document.hidden ? "?bg=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
+      const { r, data } = await fetchSnapshot("/logistics", new URLSearchParams(document.hidden ? "bg=1" : ""), true);
       // an old result (nobody was looking, so the server stopped working it out): it is on it now, look again soon
       if (+r.headers.get("X-Age") > 90 && !document.hidden) setTimeout(() => this.poll(), 10000);
-      Object.assign(this, await r.json());
+      Object.assign(this, data, { belts: data.belts.map(b => ({ ...b })), lifts: data.lifts.map(b => ({ ...b })),
+                                  pipes: data.pipes.map(b => ({ ...b })) });
       this.byId = new Map(this.networks.map(n => [n.id, n])); this.loaded = true;
     } catch { if (!this.belts.length) setTimeout(() => this.poll(), 5000); return; }   // server still working it out
     for (const mv of this.maps) { this.push(mv); mv.renderButtons(); mv.draw(); }
@@ -526,7 +527,8 @@ const Hyper = {
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 30000); },
   start() { this.tabs.add(activeTab); runSource(this, 30000); },
   async poll() {
-    try { const r = await fetch("/hypertubes", { cache: "no-store" }); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
+    try { const { data } = await fetchSnapshot("/hypertubes", new URLSearchParams(), true);
+      Object.assign(this, data, { tubes: data.tubes.map(t => ({ ...t })) }); }
     catch { return; }
     this.byId = new Map(this.networks.map(n => [n.id, n]));
     this.loaded = true;

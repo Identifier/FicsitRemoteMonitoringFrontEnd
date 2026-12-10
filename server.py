@@ -25,8 +25,12 @@ Those answers are saved to laststate.json.gz, so this works after a restart of t
 Run tools/fetch_assets.py once first to get the map tiles, vehicle pictures and icons.
 """
 import argparse
+import collections
+import datetime
 import gzip
+import hashlib
 import http.server
+import io
 import json
 import math
 import os
@@ -71,6 +75,82 @@ WIKI_IMAGES = json.loads((ROOT / "wiki-images.json").read_text(encoding="utf-8")
 # ---- FRM access with a short cache ------------------------------------------------------------
 _cache, _cache_lock = {}, threading.Lock()
 _ep_locks = {ep: threading.Lock() for ep in ALLOWED}
+
+# Compressed snapshots bound memory usage; clients whose base was evicted receive a full snapshot.
+_snapshot_versions, _snapshot_lock = {}, threading.Lock()
+
+
+def snapshot_delta(endpoint, body, since, object_mode=False):
+    version = hashlib.sha256(body).hexdigest()
+    full = gzip.compress(body, compresslevel=5, mtime=0)
+    with _snapshot_lock:
+        versions = _snapshot_versions.setdefault(endpoint, collections.OrderedDict())
+        previous = versions.get(since)
+        versions[version] = full
+        versions.move_to_end(version)
+        while len(versions) > 16:
+            versions.popitem(last=False)
+    if previous is None:
+        return full, version, False
+    def same(a, b):
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, dict):
+            return a.keys() == b.keys() and all(same(v, b[k]) for k, v in a.items())
+        if isinstance(a, list):
+            return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return a == b
+    try:
+        def index(records):
+            if not isinstance(records, list):
+                raise ValueError("snapshot is not a list")
+            result = {}
+            for record in records:
+                if not isinstance(record, dict) or not isinstance(record.get("ID"), str) or record["ID"] in result:
+                    raise ValueError("records need unique string IDs")
+                result[record["ID"]] = record
+            return result
+        after = json.loads(body)
+        before = after if since == version else json.loads(gzip.decompress(previous))
+        if object_mode and since == version:
+            delta = {"set": {}, "unset": [], "arrays": {}}
+        elif object_mode:
+            if not isinstance(before, dict) or not isinstance(after, dict):
+                raise ValueError("snapshot is not an object")
+        else:
+            before, after = index(before), index(after)
+    except (ValueError, UnicodeDecodeError) as e:
+        print(f"{endpoint} delta unavailable: {e}", flush=True)
+        return full, version, False
+    if object_mode:
+        updated, arrays = {}, {}
+        for key, value in after.items():
+            old = before.get(key)
+            if key in before and same(old, value):
+                continue
+            if isinstance(old, list) and isinstance(value, list) and len(old) == len(value):
+                arrays[key] = [[i, entry] for i, entry in enumerate(value) if not same(old[i], entry)]
+            else:
+                updated[key] = value
+        delta = {"set": updated, "unset": [k for k in before if k not in after], "arrays": arrays}
+    elif since == version:
+        delta = {"changed": [], "added": [], "removed": []}
+    else:
+        changed = []
+        for key, b in after.items():
+            if key not in before:
+                continue
+            a = before[key]
+            updated = {k: v for k, v in b.items() if k not in a or not same(a[k], v)}
+            removed = [k for k in a if k not in b]
+            if updated or removed:
+                changed.append({"id": key, "set": updated, "unset": removed})
+        delta = {"changed": changed, "added": [v for k, v in after.items() if k not in before],
+                 "removed": [k for k in before if k not in after]}
+        if list(before) != list(after):
+            delta["order"] = list(after)
+    packed = gzip.compress(json.dumps(delta, separators=(",", ":")).encode(), compresslevel=5, mtime=0)
+    return (packed, version, True) if len(packed) < len(full) else (full, version, False)
 
 
 # ---- last known state: what FRM last answered, for when it's down -----------------------------
@@ -1286,6 +1366,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(ROOT), **kw)
 
+    def send_head(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if not (path in ("/", "/index.html", "/items.json") or re.fullmatch(r"/js/[a-z0-9-]+\.js", path)):
+            return super().send_head()
+        filename = ROOT / ("index.html" if path == "/" else path.lstrip("/"))
+        try:
+            f = filename.open("rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        with f:
+            modified = os.fstat(f.fileno()).st_mtime
+            if "If-Modified-Since" in self.headers and "If-None-Match" not in self.headers:
+                for fmt in ("%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT",
+                            "%a %b %d %H:%M:%S %Y", "%a, %d %b %Y %H:%M:%S %z",
+                            "%a, %d %b %Y %H:%M:%S"):
+                    try:
+                        since = datetime.datetime.strptime(self.headers["If-Modified-Since"], fmt)
+                    except ValueError:
+                        continue
+                    if since.tzinfo is None:
+                        since = since.replace(tzinfo=datetime.timezone.utc)
+                    last = datetime.datetime.fromtimestamp(modified, datetime.timezone.utc).replace(microsecond=0)
+                    if since.tzinfo is datetime.timezone.utc and last <= since:
+                        self.send_response(304)
+                        self.end_headers()
+                        return None
+                    break
+            body = gzip.compress(f.read(), compresslevel=5, mtime=0)
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(str(filename)))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", self.date_time_string(modified))
+        self.end_headers()
+        return io.BytesIO(body)
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         if path.startswith("/api/"):
@@ -1306,7 +1423,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _logi_wake.set()
             if not LOGI["json"]:
                 return self.send_body(503, b'{"error":"belts and pipes not ready yet"}')
-            return self.send_body(200, LOGI["json"], {"X-Age": str(int(time.monotonic() - LOGI["t"]))})
+            return self.send_snapshot("logistics", LOGI["json"], query, {"X-Age": str(int(time.monotonic() - LOGI["t"]))}, True)
         if path == "/sinks":
             try:
                 return self.send_body(200, sinks_json())
@@ -1314,7 +1431,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_body(502, json.dumps({"error": str(e)}).encode())
         if path == "/hypertubes":
             try:
-                return self.send_body(200, hyper_data())
+                return self.send_snapshot("hypertubes", hyper_data(), query, object_mode=True)
             except Exception as e:   # FRM down or loading
                 return self.send_body(502, json.dumps({"error": str(e)}).encode())
         if path == "/hist/extractors":
@@ -1351,9 +1468,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def send_icon_fallback(self):
         body = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#8993a4" fill-opacity=".12" stroke="#8993a4" stroke-width="1.5"/><text x="16" y="24" fill="#8993a4" font-family="Arial,sans-serif" font-size="23" font-weight="600" text-anchor="middle">?</text></svg>'
+        body = gzip.compress(body, compresslevel=5, mtime=0)
         self._icon_fallback = True
         self.send_response(200)
         self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -1381,8 +1500,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def proxy(self, endpoint, query=""):
         if endpoint not in ALLOWED:
             return self.send_error(404)
+        params = urllib.parse.parse_qs(query)
         try:   # ?max_age=N: an older copy is fine (e.g. the Overview reusing what the history recorder fetched)
-            max_age = min(60.0, float(urllib.parse.parse_qs(query)["max_age"][0]))
+            max_age = min(60.0, float(params["max_age"][0]))
         except (KeyError, ValueError):
             max_age = None
         status, body, stale = frm(endpoint, max_age)
@@ -1393,13 +1513,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, TypeError):
                 pass
         # X-Stale: FRM isn't answering and this is what it last said (unix time); X-Down-Since: when it stopped
-        self.send_body(status, body, {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else None)
+        headers = {"X-Stale": f"{stale:.0f}", "X-Down-Since": f"{_net['down_since'] or stale:.0f}"} if stale else {}
+        if status == 200:
+            return self.send_snapshot(endpoint, body, query, headers)
+        self.send_body(status, body, headers)
 
-    def send_body(self, status, body, headers=None):
+    def send_snapshot(self, endpoint, body, query, headers=None, object_mode=False):
+        params = urllib.parse.parse_qs(query)
+        headers = dict(headers or {})
+        if "delta" not in params:
+            return self.send_body(200, body, headers)
+        body, version, is_delta = snapshot_delta(endpoint, body, params["delta"][0], object_mode)
+        headers["X-Delta-Version"] = version
+        if endpoint == "getFactory":
+            headers["X-Factory-Version"] = version
+        if is_delta:
+            headers["X-Delta"] = "1"
+            if endpoint == "getFactory":
+                headers["X-Factory-Delta"] = "1"
+        self.send_body(200, body, headers, compressed=True)
+
+    def send_body(self, status, body, headers=None, *, compressed=False):
+        if not compressed:
+            body = gzip.compress(body, compresslevel=5, mtime=0)
         self.send_response(status)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Encoding", "gzip")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
