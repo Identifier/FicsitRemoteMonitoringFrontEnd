@@ -53,6 +53,8 @@ To start it with Windows, make a shortcut in the Startup folder (Win+R → `shel
 
 `items.json` (every item in the game, with fuel energy values) is included. To regenerate it after a game update, run `python tools/generate_items.py --game-dir "<Satisfactory install>"`.
 
+`wiki-images.json` is written locally by `fetch_assets.py` (gitignored, not checked in) so missing images can 302 to the wiki when local files were skipped. Every run refreshes it via the wiki API, including with `--skip-images`; restart the server to load the updated index. If the file is missing, the server still starts and falls back to the question-mark icon.
+
 `js/caves.js` (the caves and their entrances) is included too, so you don't need to do anything for it. It's computed by `tools/caves` from the level files of an installed copy of the game: the rocks, the landscape and the holes in it are turned into a 3D grid, and a cave is covered air you can walk into. Nothing in it is taken from another map or website. To regenerate it after a game update (needs the [.NET 10 SDK](https://dotnet.microsoft.com/download), about 16 GB of free memory and an hour or two), run `dotnet run -c Release -- "<Satisfactory install>"` in `tools/caves`. It reads the game's files with [CUE4Parse](https://github.com/FabianFG/CUE4Parse) (Apache-2.0), which `dotnet` downloads.
 
 ### Troubleshooting

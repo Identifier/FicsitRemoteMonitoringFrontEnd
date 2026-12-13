@@ -67,6 +67,21 @@ POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
 HOST_GAP_S = 45   # recorder rows further apart than this: this server wasn't running (FRM timing out can delay one 15 s or more)
 
 
+def load_wiki_images():
+    path = ROOT / "wiki-images.json"
+    if not path.is_file():
+        print("note: wiki-images.json missing - run `python tools/fetch_assets.py` (or `--skip-images`) so missing icons can redirect to the wiki")
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"wiki-images.json couldn't be loaded ({e}) - missing icons fall back to ?; run `python tools/fetch_assets.py` to rebuild it")
+        return {}
+
+
+WIKI_IMAGES = load_wiki_images()
+
+
 # ---- FRM access with a short cache ------------------------------------------------------------
 _cache, _cache_lock = {}, threading.Lock()
 _ep_locks = {ep: threading.Lock() for ep in ALLOWED}
@@ -1186,6 +1201,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.proxy(path[5:], query)
         if re.fullmatch(r"/img/(icons/)?[a-z0-9-]+\.png", path):
             if not (ROOT / path.lstrip("/")).is_file():
+                url = WIKI_IMAGES.get(path)
+                if url:
+                    self.send_response(302)
+                    self.send_header("Location", url)
+                    self.end_headers()
+                    return
                 return self.send_icon_fallback()
             return super().do_GET()
         if path == "/logistics":
