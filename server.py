@@ -74,28 +74,6 @@ POWER_EVERY_S, PROD_EVERY_S, SAVE_EVERY_S = 5, 15, 60
 HOST_GAP_S = 45   # recorder rows further apart than this: this server wasn't running (FRM timing out can delay one 15 s or more)
 
 
-def configure_memory_reclamation():
-    if not sys.platform.startswith("linux"):
-        return None
-    try:
-        libc = ctypes.CDLL("libc.so.6")
-        mallopt, malloc_trim = libc.mallopt, libc.malloc_trim
-    except (OSError, AttributeError) as e:
-        print(f"glibc memory reclamation unavailable: {e}", file=sys.stderr, flush=True)
-        return None
-    if not mallopt(-8, 2):  # M_ARENA_MAX
-        print("could not limit glibc malloc arenas", file=sys.stderr, flush=True)
-    return malloc_trim
-
-
-def reclaim_memory(malloc_trim):
-    while True:
-        gc.collect()
-        if malloc_trim is not None:
-            malloc_trim(0)
-        time.sleep(10)
-
-
 # ---- FRM access with a short cache ------------------------------------------------------------
 _cache, _cache_lock = {}, threading.Lock()
 _ep_locks = {ep: threading.Lock() for ep in ALLOWED}
@@ -1459,6 +1437,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if not self.path.startswith(("/api/", "/hist/", "/sinks", "/hypertubes", "/update/status")):  # polling would flood the console
             super().log_message(fmt, *args)
+
+
+def configure_memory_reclamation():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        mallopt, malloc_trim = libc.mallopt, libc.malloc_trim
+    except (OSError, AttributeError) as e:
+        print(f"glibc memory reclamation unavailable: {e}", file=sys.stderr, flush=True)
+        return None
+    if not mallopt(-8, 2):  # M_ARENA_MAX
+        print("could not limit glibc malloc arenas", file=sys.stderr, flush=True)
+    return malloc_trim
+
+
+def reclaim_memory(malloc_trim):
+    while True:
+        gc.collect()
+        if malloc_trim is not None:
+            malloc_trim(0)
+        time.sleep(10)
 
 
 if __name__ == "__main__":
