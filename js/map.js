@@ -873,8 +873,11 @@ class MapView {
     this.canvas.addEventListener("mousedown", e => { this.anim = null; drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false }; this.dragging = true; this.canvas.classList.add("dragging"); });
     addEventListener("mouseup", e => {
       if (drag && !drag.moved && e.target === this.canvas) {   // a click, not a pan
-        const cr = this.canvas.getBoundingClientRect();
-        if (this.hoverId) { const p = this.find(this.hoverId); if (p && p.id !== this.following?.id) this.stopFollow(); if (p && opts.onClick) opts.onClick(p); }   // picking something else
+        const cr = this.canvas.getBoundingClientRect(), mx = e.clientX - cr.left, my = e.clientY - cr.top;
+        const pl = this.followableAt(mx, my);   // a player arrow (or a vehicle arrow on maps that don't jump to Vehicles), where it's drawn right now
+        const hp = this.nearest(mx, my);   // the marker under the click, where it's drawn now
+        if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.clickFollow(pl);   // unless another marker is nearer
+        else if (hp) { if (hp.id !== this.following?.id) this.stopFollow(); if (opts.onClick) opts.onClick(hp); }   // picking something else
         else if (opts.onSpot && opts.onSpot(e.clientX - cr.left, e.clientY - cr.top)) { /* the tab used the click */ }
         else if (opts.onNetClick) opts.onNetClick(this.hoverNet || null);   // a belt/pipe network, or empty map (null)
       }
@@ -1258,6 +1261,25 @@ class MapView {
     b.title = title; b.disabled = !list.length; b.classList.toggle("on", fol && cur >= 0);
     clearTimeout(this.plTimer);
     if (cur >= 0 && !fol) this.plTimer = setTimeout(() => this.playerButton(), 30000 - (performance.now() - this.plAt) + 50);   // back to "Players"
+  }
+  // the player arrow under (mx, my), or a vehicle arrow on maps that don't open it in the Vehicles tab (Overview does, Vehicles draws its own):
+  // where it's drawn now, and a bit forgiving (up to 16 px) for small moving arrows
+  followableAt(mx, my) {
+    let best = null, bd = 16;
+    const keys = this.tab === "overview" || this.tab === "vehicles" ? ["players"] : ["players", "veh"];
+    for (const k of keys) if (this.isOn(k)) for (const p of this.points[k] || []) {
+      const s = this.toScreen(p.ip), d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) best._d = bd;
+    return best;
+  }
+  // click on a player / vehicle arrow: follow it (again: stop). A followed player shows in the Players button like one picked with it
+  clickFollow(p) {
+    if (this.following?.id === p.id) { this.stopFollow(); return; }
+    this.locate(p.id, true);
+    if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
+    this.playerButton();
   }
   // fly to a point and pulse it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
   locate(id, follow) {
