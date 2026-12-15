@@ -72,7 +72,7 @@ To start it with Windows, make a shortcut in the Startup folder (Win+R → `shel
 
 ## Maps
 
-On a desktop every tab's map sits in the same place on the right, at the same size, and changing tabs keeps the same spot and zoom, so the map doesn't move or flash when you switch. The **Players** button beside Whole map centres on a player; click again for the next one (online players first, then A–Z; right-click goes back).
+On a desktop every tab's map sits in the same place on the right, at the same size, and changing tabs keeps the same spot and zoom, so the map doesn't move or flash when you switch. The **Players** button beside Whole map centres on a player and then keeps the map on them as they move (their arrow glides between updates, and the map glides with it); click again for the next one (online players first, then A–Z; right-click goes back). Dragging the map, pressing Esc, Fit or Whole map, or picking something else stops following; scrolling to zoom doesn't.
 
 Every map has a **legend** in its top-left corner: the status colours of what's switched on (machines, generators, vehicles, sinks) and a key for every other layer, grouped like the Layers menu. Hover a legend entry to dim everything else on the map (an "Output full" entry lights up just the backed-up machines; a heading lights up its whole group), and hover something on the map to light up its legend entry. The **Legend** button hides or shows it on every map.
 
@@ -98,7 +98,7 @@ Every tab's map shares the same parts: a Layers dropdown with **everything** —
 - Selecting a vehicle in Overview's Needs attention list opens and follows it here, clearing only filters that would hide it.
 - **Fuel** shows the fuel type and estimated items per minute. For wheeled vehicles this converts FRM's reported MW using the fuel slot item's energy value; it is not a measured average and may not reflect vehicle activity. The fuel slot can differ from the item currently burning. Drones show their home port's estimated fuel supply for continuous trips; actual use may be lower. Trains use electricity and factory carts need no fuel. Hover for details. These figures cannot yet be summed into a measured fleet average.
 - An idle drone with a full home-port buffer is shown as stopped, not an error. Drone unload warnings name the nearby route port when its location identifies it unambiguously; otherwise they do not guess which port is full.
-- **Live map** with smoothly moving markers (it only redraws while something moves). Hover a vehicle to highlight its stops; hover a station to see what's in it; click a row to follow a vehicle.
+- **Live map** with smoothly moving markers (it only redraws while something moves). Hover a vehicle to highlight its stops; hover a station to see what's in it; click a row, or a vehicle on the map, to follow it.
 
 ### Production
 ![Production](docs/screenshots/production.png)
