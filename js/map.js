@@ -102,6 +102,9 @@ const lookLabel = p => typeof p !== "number" || p === 0 ? "" : Math.abs(p) < 5 ?
 // is drawn at glideAt(gl, now): linear from where it was last drawn to where the latest update put it.
 const GLIDE_SNAP_CM = 50000;   // a jump this long (respawn, teleport) is not driving: the marker snaps instead of sliding across the map
 const turnBy = d => ((d % 360) + 540) % 360 - 180;   // the shortest way round, -180..180
+// view glides (Fit, Whole map, and the move onto something the map starts following): duration and ease-out cubic, as goTo
+const VIEW_GLIDE_MS = 350;
+const viewGlideEase = u => 1 - (1 - u) ** 3;
 function glideAt(g, now) {
   const t = Math.min(1, Math.max(0, (now - g.t0) / g.ms));
   return { x: g.fx + (g.tx - g.fx) * t, y: g.fy + (g.ty - g.fy) * t, rot: g.frot == null || g.trot == null ? g.trot : g.frot + turnBy(g.trot - g.frot) * t };
@@ -893,6 +896,7 @@ class MapView {
     this.canvas.addEventListener("wheel", e => {
       this.anim = null;
       if (this.following?.glide) this.following.glide.s1 = null;   // zooming by hand: following carries on, centred on the same thing at the new zoom
+      this.opts.onWheel?.();
       e.preventDefault();
       const r = this.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = this.view;
       const s = Math.min(8, Math.max(0.04, v.s * Math.exp(-e.deltaY * 0.0015)));
@@ -1201,12 +1205,12 @@ class MapView {
     this.stopFollow();   // any other move of the view ends following
     const v = this.view, r = this.canvas.getBoundingClientRect();
     if (!animate || !r.width) { this.anim = null; Object.assign(v, t); this.draw(); return; }
-    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = 350;
+    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = VIEW_GLIDE_MS;
     const c0 = { x: (W - from.ox) / from.s, y: (H - from.oy) / from.s }, c1 = { x: (W - t.ox) / t.s, y: (H - t.oy) / t.s };
     const anim = this.anim = {};
     const step = now => {
       if (this.anim !== anim) return;
-      const k = 1 - (1 - Math.min(1, (now - t0) / D)) ** 3;
+      const k = viewGlideEase(Math.min(1, (now - t0) / D));
       const s = Math.exp(Math.log(from.s) + (Math.log(t.s) - Math.log(from.s)) * k);
       const cx = c0.x + (c1.x - c0.x) * k, cy = c0.y + (c1.y - c0.y) * k;
       v.s = s; v.ox = W - cx * s; v.oy = H - cy * s;
@@ -1298,7 +1302,21 @@ class MapView {
     const v = this.view;
     this.anim = null;
     if (this.opts.onFollow) this.opts.onFollow(p.id);
-    return { id: p.id, layer: p.layer, glide: { t0: performance.now(), s0: v.s, s1, cx0: (r.width / 2 - v.ox) / v.s, cy0: (r.height / 2 - v.oy) / v.s } };
+    return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
+  }
+  // a glide onto the followed thing, from wherever the view is now. Its clock counts frame-to-frame time, at most ~2 frames per frame, so a slow
+  // frame right after the click (drawing the newly zoomed map) can't skip ahead and make the glide look like a jump
+  newGlide(r, s1) {
+    const v = this.view;
+    return { prev: null, elapsed: 0, s0: v.s, s1, cx0: (r.width / 2 - v.ox) / v.s, cy0: (r.height / 2 - v.oy) / v.s };
+  }
+  // the Vehicles tab's own vehicles aren't map points: follow one by asking where it is drawn (image px), gliding there like a followed player
+  followAt(id, pos, zoom) {
+    const r = this.canvas.getBoundingClientRect(); if (!r.width) return;
+    this.anim = null;
+    if (this.opts.onFollow) this.opts.onFollow(id);
+    this.following = { id, pos, glide: this.newGlide(r, zoom && this.view.s < 0.6 ? 0.6 : null) };
+    this.draw();
   }
   stopFollow() {
     if (!this.following) return;
@@ -1458,13 +1476,22 @@ class MapView {
   // keep the view centred on the followed point (where it is drawn right now); true while the first glide onto it is running
   stepFollow(now, r) {
     const f = this.following; if (!f) return false;
-    const p = this.points[f.layer]?.find(q => q.id === f.id);
-    if (!p || !this.layers.find(l => l.key === f.layer)?.on) { this.stopFollow(); return false; }   // gone, or its layer was switched off
+    let p;
+    if (f.pos) { p = { ip: f.pos() }; if (!p.ip) { this.stopFollow(); return false; } }   // a vehicle the Vehicles tab draws itself
+    else {
+      p = this.points[f.layer]?.find(q => q.id === f.id);
+      if (!p || !this.layers.find(l => l.key === f.layer)?.on) { this.stopFollow(); return false; }   // gone, or its layer was switched off
+    }
     if (this.dragging) return false;
-    const v = this.view, g = f.glide, k = g ? 1 - (1 - Math.min(1, (now - g.t0) / 350)) ** 3 : 1;
+    const v = this.view, g = f.glide;
+    if (g) {
+      if (g.prev == null) g.prev = now;   // first frame of the glide: still where the view was
+      else { g.elapsed += Math.min(34, Math.max(0, now - g.prev)); g.prev = now; }   // one frame moves the glide on by at most ~2 frames' worth (34 ms):
+    }                                                                              // a slow frame (drawing the newly zoomed map) can't skip ahead
+    const k = g && g.prev != null && g.elapsed > 0 ? viewGlideEase(Math.min(1, g.elapsed / VIEW_GLIDE_MS)) : g ? 0 : 1;
     if (g) {
       if (g.s1 != null) v.s = Math.exp(Math.log(g.s0) + (Math.log(g.s1) - Math.log(g.s0)) * k);   // zoom eased in log scale, like goTo
-      if (now - g.t0 >= 350) f.glide = null;
+      if (g.elapsed >= VIEW_GLIDE_MS) f.glide = null;
     }
     const cx = g ? g.cx0 + (p.ip.x - g.cx0) * k : p.ip.x, cy = g ? g.cy0 + (p.ip.y - g.cy0) * k : p.ip.y;
     v.ox = r.width / 2 - cx * v.s; v.oy = r.height / 2 - cy * v.s;

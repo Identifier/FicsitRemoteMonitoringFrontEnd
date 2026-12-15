@@ -625,7 +625,7 @@ const Vehicles = (() => {
       const id = tr.dataset.id;
       cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
       followId = followId === id ? null : id;
-      if (followId) { vmap.stopFollow(); centerOn(followId, true); }   // one thing at a time: not a player too
+      if (followId) startFollow(followId, true); else vmap.stopFollow();   // one thing at a time: not a player too
       renderTable(); hideCargoPop();
     });
   }
@@ -682,7 +682,7 @@ const Vehicles = (() => {
       renderStats(); renderHead(); renderTable(); layoutColumns(); renderLayerButtons();
       if (!fitted && vehicles.length) { vmap.autoFit(); fitted = true; }
       if (selected) {
-        centerOn(followId, true);
+        startFollow(followId, true);
         scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
       }
     } catch (e) {
@@ -812,12 +812,13 @@ const Vehicles = (() => {
                 legend: "vehicles", count: () => vehicles.filter(v => v.type === t).length })), ...networkLayers()],
       draw: (c, now) => draw(now),
       fitTo: () => { const vs = onMap(); return (vs.length ? vs : vehicles).map(v => worldToImg(v.loc.x, v.loc.y)); },
-      onPan: () => { if (followId) { followId = null; renderTable(); } },
-      onFollow: () => { if (followId) { followId = null; renderTable(); } },   // the Players button took over
+      onPan: () => { if (followId) { followId = null; vmap.stopFollow(); renderTable(); } },
+      onWheel: () => { if (vmap.following?.glide) vmap.following.glide.s1 = null; },   // zooming by hand during the glide onto a vehicle
+      onFollow: id => { if (followId && followId !== id) { followId = null; renderTable(); } },   // a player (or another vehicle) took over
       onSpot: (mx, my) => {   // clicking a vehicle on the map follows it (again: stops), like clicking its row
         const hit = vehicleAt(mx, my); if (!hit) return false;
         followId = followId === hit.v.id ? null : hit.v.id;
-        if (followId) { vmap.stopFollow(); centerOn(followId, false); }
+        if (followId) startFollow(followId, false); else vmap.stopFollow();
         renderTable(); hideCargoPop();
         if (followId) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
         return true;
@@ -866,6 +867,11 @@ const Vehicles = (() => {
 
   const fitBox = (pts, pad = 60) => vmap.fitBox(pts, pad);
   function fitVehicles() { vmap.fit(); }
+  // follow a vehicle: the map glides onto it (same duration and easing as Fit), then stays centred on it as it moves
+  function startFollow(id, zoom) {
+    vmap.stopFollow();
+    vmap.followAt(id, () => { const m = motion.get(id); return m && interp(m, performance.now()); }, zoom);
+  }
   function centerOn(id, zoom) {
     const m = motion.get(id); if (!m) return;
     const r = canvas.getBoundingClientRect(), p = interp(m, performance.now());
@@ -1057,7 +1063,8 @@ const Vehicles = (() => {
 
   // called by the shared map each frame, after it has drawn the map image
   function draw(now) {
-    if (followId && !vmap.dragging && !vmap.anim) centerOn(followId, false);   // let a glide finish first
+    if (followId && vmap.following?.id !== followId) followId = null;   // following stopped (Esc, Fit, Whole map, a player picked…): the row isn't followed any more
+    if (followId && !vmap.dragging && !vmap.anim && vmap.following?.id !== followId) centerOn(followId, false);   // let a glide finish first
     // focused vehicle (hovered row/marker or followed): its stops stand out, other stations fade;
     // for drones the link between their two ports is drawn solid too
     const focusV = (hoverId || followId) && vehicles.find(v => v.id === (hoverId || followId));
