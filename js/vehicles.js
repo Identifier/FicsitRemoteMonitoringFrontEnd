@@ -625,7 +625,7 @@ const Vehicles = (() => {
       const id = tr.dataset.id;
       cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
       followId = followId === id ? null : id;
-      if (followId) centerOn(followId, true);
+      if (followId) { vmap.stopFollow(); centerOn(followId, true); }   // one thing at a time: not a player too
       renderTable(); hideCargoPop();
     });
   }
@@ -672,7 +672,7 @@ const Vehicles = (() => {
         const defaults = freshFilters();
         for (const c of cols()) if (c.filter && isActive(c) && !matchesFilter(selected, c)) filters[c.key] = defaults[c.key];
         saveFilters();
-        hoverId = null; followId = selected.id; pendingSelection = null;
+        hoverId = null; followId = selected.id; pendingSelection = null; vmap.stopFollow();
         if (!vmap.isOn("v:" + selected.type)) vmap.setLayers({ ["v:" + selected.type]: true });
       }
       banner.style.display = routesSupported && pendingSelection === null ? "none" : "block";
@@ -813,6 +813,15 @@ const Vehicles = (() => {
       draw: (c, now) => draw(now),
       fitTo: () => { const vs = onMap(); return (vs.length ? vs : vehicles).map(v => worldToImg(v.loc.x, v.loc.y)); },
       onPan: () => { if (followId) { followId = null; renderTable(); } },
+      onFollow: () => { if (followId) { followId = null; renderTable(); } },   // the Players button took over
+      onSpot: (mx, my) => {   // clicking a vehicle on the map follows it (again: stops), like clicking its row
+        const hit = vehicleAt(mx, my); if (!hit) return false;
+        followId = followId === hit.v.id ? null : hit.v.id;
+        if (followId) { vmap.stopFollow(); centerOn(followId, false); }
+        renderTable(); hideCargoPop();
+        if (followId) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
+        return true;
+      },
     });
     canvas = vmap.canvas; ctx = vmap.ctx; view = vmap.view;   // screen = img * s + o  (CSS px)
 
