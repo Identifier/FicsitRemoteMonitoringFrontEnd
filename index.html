@@ -70,7 +70,9 @@
   td.num .cell, td .pill, td .type { white-space: nowrap; }
   td .pill + .muted { font-size: 12px; }
   td.cargo .cell { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  td.fuel .cell { display: block; white-space: nowrap; overflow-wrap: normal; }
+  td.fuel .cell { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+                  white-space: normal; overflow: hidden; }
+  td.fuel .fuel-line { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   td.vid .cell { -webkit-line-clamp: unset; display: block; line-height: 1.3; }
   td.vid .vname { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   td.vid .sub { font-size: 12px; line-height: 15px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
@@ -159,6 +161,7 @@
   .s-stopped { background: #8c94a122; color: var(--muted); }
   .s-driven { background: #c39cf722; color: var(--driven); }
   .s-error { background: #ef5f5f22; color: var(--bad); }
+  .s-warn { background: #f2c14e22; color: var(--warn); }
   #tab-vehicles td .type { white-space: normal; overflow-wrap: normal; }   /* "Factory Cart" on two lines rather than a wider column */
   .type { display: inline-flex; align-items: center; gap: 7px; }
   .vimg { width: 28px; height: 28px; object-fit: contain; margin: -6px 0; flex: none; }
@@ -574,6 +577,8 @@
   .kvrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; font-size: 13px; min-width: 0; }
   .kvrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kvrow b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kvrow.fuel-swap { align-items: baseline; }
+  .kvrow.fuel-swap b { white-space: normal; text-align: right; font-weight: 600; }
   .vtypes { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
   .vt { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
   .vt .vimg { width: 26px; height: 26px; margin: -3px 0; }

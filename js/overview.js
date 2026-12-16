@@ -107,6 +107,11 @@ const Overview = (() => {
     // each stuck vehicle by name with its problem
     for (const v of veh.filter(v => v.status === "error"))
       add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", v.id);
+    // a station on the route holds a different fuel (or two stations disagree), so docking keeps replacing it
+    for (const v of veh) {
+      const swap = Vehicles.fuelSwapSummary(v);
+      if (swap) add("warn", `${Vehicles.vehicleName(v)}: ${swap}`, "vehicles", v.id);
+    }
     const se = Progression.seState(d.getSpaceElevator?.[0]);
     if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression");
     const hub = d.getHUBTerminal?.[0];
@@ -174,12 +179,14 @@ const Overview = (() => {
     const vc = st => veh.filter(v => v.status === st).length;
     const types = Object.keys(Vehicles.TYPES).filter(t => veh.some(v => v.type === t));
     const errs = veh.filter(v => v.status === "error");
+    const swaps = veh.flatMap(v => { const text = Vehicles.fuelSwapSummary(v); return text ? [{ v, text }] : []; });
     $("ovVeh").innerHTML = `<div class="big">${veh.length} <small>vehicles</small></div>
-      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span> · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
+      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span> · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}${swaps.length ? ` · <span style="color:var(--warn)">${swaps.length} fuel swap${swaps.length === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="vtypes">${types.map(t => { const vs = veh.filter(v => v.type === t), c = st => vs.filter(v => v.status === st).length;
         return `<div class="vt"><span class="with-icon">${Vehicles.typeImg(t)}<b>${vs.length}</b> ${esc(t)}${vs.length === 1 ? "" : "s"}</span>
           <span class="vt-st">${["moving", "docking", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
-      ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(Vehicles.vehicleName(v))}</span><b class="bad-text">${esc(Vehicles.vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}`;
+      ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(Vehicles.vehicleName(v))}</span><b class="bad-text">${esc(Vehicles.vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}
+      ${swaps.length ? `<h3>Fuel swap</h3>${swaps.map(({ v, text }) => `<div class="kvrow fuel-swap"><span>${esc(Vehicles.vehicleName(v))}</span><b class="warn-text">${esc(text)}</b></div>`).join("")}` : ""}`;
 
     // ---- Progression: tier, Space Elevator parts, HUB milestone parts, coupons
     const se = Progression.seState(d.getSpaceElevator?.[0]);
@@ -254,9 +261,14 @@ const Overview = (() => {
     });
   }
 
+  let fuelStationsHooked = false;
   return {
     show() {
       if (!map) init();
+      if (!fuelStationsHooked) {
+        fuelStationsHooked = true;
+        Vehicles.stationListeners.add(() => { if (activeTab === "overview") render(); });
+      }
       fast().then(powerHist); extractors(); slow(); Logistics.start(); VehSrc.need(); FactorySrc.need(); Players.need();
       if (!timers.length) timers = [every(fast, 3000), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
     },

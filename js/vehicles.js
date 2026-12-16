@@ -89,8 +89,10 @@ const Vehicles = (() => {
     const stacks = tank ? 0 : inv.reduce((a, i) => a + i.Amount / (i.MaxAmount || i.Amount), 0);
     return {
       id: c.ID, type, golden: /Gold/i.test(c.ClassName), name: c.Name, status, error: c.AutoPilotStatus, speed,
-      route: Array.isArray(c.Route) ? c.Route.map(w => ({ name: w.Name, next: w.IsNextStop })) : null,
-      nextStop: c.NextStop || "", autopilot: !!c.Autopilot, driver: c.Driver || "", pathName: c.PathName || "",
+      // IsStation is omitted on older FRM builds; undefined means "match a truck station by name"
+      route: Array.isArray(c.Route) ? c.Route.map(w => ({ name: fixName(w.Name), next: !!w.IsNextStop,
+        isStation: typeof w.IsStation === "boolean" ? w.IsStation : undefined })) : null,
+      nextStop: fixName(c.NextStop || ""), autopilot: !!c.Autopilot, driver: c.Driver || "", pathName: c.PathName || "",
       fuel: (c.FuelInventory || []).filter(i => i.Amount > 0), fuelUse: c.FuelConsumption, hasFuel: c.HasFuel,
       items: inv.map(i => tank ? { name: i.Name, amount: m3(i), unit: "m³" } : itemOf(i.Name, i.Amount)),
       fill: Math.min(1, tank ? inv.reduce((a, i) => a + m3(i), 0) / tank : stacks / TYPES[type].slots),
@@ -209,17 +211,32 @@ const Vehicles = (() => {
     return `${v.type} ${shortId(v.id)}`;
   }
   const fuelNumber = n => n.toLocaleString(undefined, { maximumSignificantDigits: 4 });
+  // items actually in a fuel slot. Amount 0 and FRM's "None" placeholder are not a fuel type.
+  function fuelItemNames(list) {
+    const names = [];
+    for (const i of list || []) {
+      const name = String(i?.Name || "").trim();
+      if (!((i?.Amount ?? i?.amount) > 0) || !name || name === "None" || name === "N/A") continue;
+      if (!names.includes(name)) names.push(name);
+    }
+    return names;
+  }
+  const fuelKey = names => names.slice().sort().join("\0");
+  // tractors, trucks, explorers and the Cyber Wagon dock at truck stations and burn the fuel slot.
+  // Factory carts are filled by stations too, but this page treats them as unfueled. Trains and drones don't use truck stations.
+  const FUEL_VEHICLES = new Set(["Tractor", "Truck", "Fluid Truck", "Explorer", "Cyber Wagon"]);
   function fuelDetails(v) {
-    if (v.type === "Train") return { note: "Trains use electricity, not vehicle fuel." };
-    if (v.type === "Factory Cart") return { note: "Factory carts do not need fuel." };
+    if (v.type === "Train") return { names: [], kind: "electric", rate: null, note: "Trains use electricity, not vehicle fuel." };
+    if (v.type === "Factory Cart") return { names: [], kind: "none", rate: null, note: "Factory carts do not need fuel." };
     if (v.type === "Drone") {
       const f = dronePorts.find(p => p.Name === v.home)?.ActiveFuel;
       const name = f && f.FuelName && f.FuelName !== "N/A" ? f.FuelName : "";
+      const names = name ? [name] : [];
       const rate = name && Number.isFinite(f.EstimatedFuelCostRate) && f.EstimatedFuelCostRate > 0 ? f.EstimatedFuelCostRate : null;
-      return { name, rate, note: rate === null ? "No active fuel estimate is available from the home port."
+      return { names, kind: "fuel", rate, note: rate === null ? "No active fuel estimate is available from the home port."
         : "The home port's estimated fuel supply rate for continuous trips." };
     }
-    const names = [...new Set((v.fuel || []).map(f => f.Name).filter(Boolean))];
+    const names = fuelItemNames(v.fuel);
     const name = names.length === 1 ? names[0] : "";
     const energy = gameItems.find(i => i.name === name)?.energy;
     const mw = Number.isFinite(v.fuelUse) && v.fuelUse >= 0 ? v.fuelUse : null;
@@ -229,12 +246,77 @@ const Vehicles = (() => {
       (rate === null ? "An items/min estimate requires one known fuel in the fuel slot and its energy value. "
         : "Converted using the fuel slot item's energy value. ") +
       "This is not a measured average and may not reflect vehicle activity. The fuel slot may not be the item currently burning.";
-    return { name, rate, note };
+    return { names, kind: "fuel", rate, note };
   }
-  const fuelFilterValue = v => fuelDetails(v).name || "";
   function fuelOptions() {
-    const names = uniq([...vehicles.map(fuelFilterValue), ...filters.fuel]);
+    const names = uniq([...vehicles.flatMap(v => fuelDetails(v).names), ...filters.fuel]);
     return names.map(n => ({ value: n, label: icon(n, "icon sm") + esc(n) }));
+  }
+  // getTruckStation lists FuelInventory (what's in the one fuel slot) and FuelRate. It does not report
+  // mForceVehicleFuelType, the station's "Replace Differing Fuel" toggle (on by default in the game: docking
+  // deletes a different fuel and loads this slot). Read the toggle only if a response actually includes it.
+  function stationForcesFuel(s) {
+    if (!s) return null;
+    for (const k of ["ForceVehicleFuelType", "IsForceVehicleFuelType", "ReplaceDifferingFuel"])
+      if (typeof s[k] === "boolean") return s[k];
+    return null;
+  }
+  // truck stations a wheeled vehicle will dock at. Waypoints (IsStation false) are not stations.
+  // A stop only has a name, so every station with that name is included.
+  function stationsOnRoute(v) {
+    if (!Array.isArray(v.route) || !v.route.length) return [];
+    const byName = new Map();
+    for (const s of truckStations) {
+      const list = byName.get(s.Name) || [];
+      list.push(s);
+      byName.set(s.Name, list);
+    }
+    const out = [], seen = new Set();
+    for (const w of v.route) {
+      if (w.isStation === false) continue;
+      const matches = byName.get(w.name) || [];
+      if (w.isStation !== true && !matches.length) continue;
+      for (const s of matches) {
+        const id = s.ID || `${s.Name}@${s.location?.x},${s.location?.y}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push(s);
+      }
+    }
+    return out;
+  }
+  // A station with fuel in its slot can replace the truck's fuel when the toggle is on (or when FRM doesn't say).
+  // Warn when those stations don't match the fuel slot, or when they don't match each other (the truck swaps every dock).
+  function fuelConflict(v) {
+    if (!v || !FUEL_VEHICLES.has(v.type)) return null;
+    const stations = stationsOnRoute(v).map(s => ({
+      name: s.Name, fuels: fuelItemNames(s.FuelInventory), force: stationForcesFuel(s),
+    })).filter(s => s.fuels.length && s.force !== false);
+    if (!stations.length) return null;
+    const vehicleFuels = fuelItemNames(v.fuel);
+    const disagree = new Set(stations.map(s => fuelKey(s.fuels))).size > 1 || stations.some(s => s.fuels.length > 1);
+    const mismatch = vehicleFuels.length > 0 && stations.some(s => fuelKey(s.fuels) !== fuelKey(vehicleFuels));
+    if (!disagree && !mismatch) return null;
+    return { vehicleFuels, stations, disagree, mismatch, unknownToggle: stations.some(s => s.force === null) };
+  }
+  function fuelSwapSummary(v) {
+    const c = fuelConflict(v);
+    if (!c) return "";
+    if (c.disagree) {
+      const fuels = [...new Set(c.stations.flatMap(s => s.fuels))];
+      return `swaps ${fuels.join(" ↔ ")} (${c.stations.map(s => `${s.fuels.join(" + ")} at ${s.name}`).join("; ")})`;
+    }
+    const s = c.stations.find(st => fuelKey(st.fuels) !== fuelKey(c.vehicleFuels));
+    return `carrying ${c.vehicleFuels.join(", ")}, ${s.name} loads ${s.fuels.join(", ")}`;
+  }
+  function fuelSwapHtml(c) {
+    const stops = c.stations.map(s => `${esc(s.name)} loads ${s.fuels.map(esc).join(", ")}`).join("; ");
+    const html = c.disagree
+      ? `Stations on this route load different fuels (${stops}), so each dock swaps the fuel and deletes what the truck was carrying.`
+      : `Carrying ${c.vehicleFuels.map(esc).join(", ")}, but ${stops}. Docking deletes that fuel and loads the station's.`;
+    return html + (c.unknownToggle
+      ? " FRM does not report Replace Differing Fuel; that toggle defaults to on, and deletes the previous fuel."
+      : "");
   }
 
   const COLS = [
@@ -258,14 +340,20 @@ const Vehicles = (() => {
       cell: v => v.speed === null ? `<span class="muted">—</span>` : v.speed.toFixed(0),
       filter: { kind: "select", all: "Any speed", options: () => [{ value: "stopped", label: "Stopped (≤1)" }, { value: "moving", label: "Moving (>1)" }],
         test: (v, q) => Number.isFinite(v.speed) && (q === "moving" ? v.speed > 1 : v.speed <= 1) } },
-    { key: "fuel", label: "Fuel", cls: "fuel", title: "Estimated fuel per minute; hover for details", val: v => fuelDetails(v).rate ?? -1,
+    { key: "fuel", label: "Fuel", cls: "fuel", title: "Fuel in the vehicle's fuel slot. Hover for the burn estimate and any route that would replace it.",
+      val: v => { const d = fuelDetails(v); return d.names.join(", ") || (d.kind === "electric" ? "electric" : d.kind === "none" ? "no fuel" : ""); },
       cell: v => {
-        const { name, rate } = fuelDetails(v);
-        const text = rate == null ? "—/min" : `~${fuelNumber(rate)}/min`;
-        return name ? `<span class="with-icon" aria-label="${esc(`${name} ${text}`)}">${icon(name, "icon sm")}${text}</span>`
+        const d = fuelDetails(v), swap = fuelConflict(v);
+        const body = d.kind === "electric" ? `<span class="muted">electric</span>`
+          : d.kind === "none" ? `<span class="muted">no fuel</span>`
+          : d.names.length ? d.names.map(n => `<span class="with-icon">${icon(n, "icon sm")}${esc(n)}</span>`).join(" ")
           : `<span class="muted">—</span>`;
+        const rate = d.rate == null ? "" : `<span class="muted">~${fuelNumber(d.rate)}/min</span>`;
+        const badge = swap ? `<span class="pill s-warn">fuel swap</span>` : "";
+        return `<span class="fuel-line">${body}</span>` +
+          (rate || badge ? `<span class="fuel-line">${rate}${rate && badge ? " " : ""}${badge}</span>` : "");
       },
-      filter: { kind: "multi", all: "Any fuel", search: true, searchLabel: "Find fuel…", options: fuelOptions, get: fuelFilterValue } },
+      filter: { kind: "multi", all: "Any fuel", search: true, searchLabel: "Find fuel…", options: fuelOptions, getMany: v => fuelDetails(v).names } },
     { key: "next", label: "Next stop", val: v => v.nextStop,
       cell: v => v.route === null ? `<span class="muted">n/a</span>` : v.nextStop ? esc(v.nextStop) : `<span class="muted">—</span>`,
       filter: { kind: "multi", all: "Any stop", unit: "stations", search: true, options: stationOptions, get: v => v.nextStop } },
@@ -361,7 +449,7 @@ const Vehicles = (() => {
   // how far each column may shrink when fitting the panel (text columns wrap, so they give up most)
   // (sized so content never clips: "Factory Cart" + image, "100%" + bar, "1 loco+2 cars")
   const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
-                      speed: 62, fuel: 108, fill: 88, auto: 50 };
+                      speed: 62, fuel: 172, fill: 88, auto: 50 };
   function layoutColumns() {
     if (!layoutPending || !vehicles.length) return;
     layoutPending = false;
@@ -599,8 +687,10 @@ const Vehicles = (() => {
       if (td.classList.contains("fuel")) {
         const v = vehicles.find(x => x.id === tr.dataset.id);
         if (!v) return hideCargoPop();
-        const { name, note } = fuelDetails(v);
-        setCargoPopHtml(`<div class="head">${esc(name || "Fuel")}</div><div class="row"><span>${esc(note)}</span></div>`);
+        const d = fuelDetails(v), swap = fuelConflict(v);
+        setCargoPopHtml(`<div class="head">${esc(d.names.join(", ") || (d.kind === "electric" ? "Electric" : "Fuel"))}</div>` +
+          `<div class="row"><span>${esc(d.note)}</span></div>` +
+          (swap ? `<div class="row"><span class="warn-text">${fuelSwapHtml(swap)}</span></div>` : ""));
       } else if (td.classList.contains("cargo")) {
         const v = !tr.classList.contains("cargo-open") && vehicles.find(x => x.id === tr.dataset.id);
         if (!v || !v.items.length) return hideCargoPop();
@@ -644,6 +734,7 @@ const Vehicles = (() => {
       `<span class="stat" style="color:var(--info)"><b>${counts.docking}</b>docking</span>` +
       `<span class="stat muted"><b>${counts.stopped}</b>stopped</span>` +
       (counts.error ? `<span class="stat" style="color:var(--bad)"><b>${counts.error}</b>${counts.error === 1 ? "error" : "errors"}</span>` : "") +
+      (() => { const n = vehicles.filter(v => fuelConflict(v)).length; return n ? `<span class="stat" style="color:var(--warn)"><b>${n}</b>fuel swap${n === 1 ? "" : "s"}</span>` : ""; })() +
       `<span class="stat"><b>${vehicles.filter(v => v.items.length).length}</b>loaded</span>`;
   }
 
@@ -900,10 +991,17 @@ const Vehicles = (() => {
     const docked = dockedAt(s, list), dockRow = docked.length ? Pop.row("Vehicles here", docked.map(v => `${esc(v.type)} ${esc(shortId(v.id))}`).join(", ")) : "";
     if (kind === "truck") {
       const mode = s.LoadMode || "Idle";
+      const fuels = fuelItemNames(s.FuelInventory), force = stationForcesFuel(s);
+      const replace = force === null
+        ? `<span class="muted" title="getTruckStation does not include Replace Differing Fuel (mForceVehicleFuelType). The fuel type is whatever is stored in the station's fuel slot.">not reported</span>`
+        : force ? `<span class="warn-text">on</span>` : "off";
       return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: STATION_COLOR.truck }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
         Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
-        ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Fuel for trucks") + Pop.items(s.FuelInventory) : "") + Pop.where(s.location);
+        Pop.sec("Fuel for trucks") +
+        Pop.row("Fuel type", fuels.length ? fuels.map(n => `${icon(n, "icon sm")}${esc(n)}`).join(", ") : `<span class="muted">none</span>`) +
+        Pop.row("Replace differing fuel", replace) +
+        (fuels.length ? Pop.items(s.FuelInventory) : "") + Pop.where(s.location);
     }
     if (kind === "train") {
       const plats = s.CargoInventory || [];
@@ -921,8 +1019,10 @@ const Vehicles = (() => {
   function vehiclePop(v) {
     const near = v.loc ? nearestStation(v) : null, stops = v.route || [];
     const title = v.name && v.name !== v.type ? `${v.type} · ${v.name}` : v.type;
+    const swap = fuelConflict(v);
     return Pop.head(title, { id: shortId(v.id), sub: v.consist ? esc(v.consist) : v.pathName ? esc(v.pathName) : v.autopilot ? "self-driving" : "manual",
                              status: STATUS_LABEL[v.status], color: VEH_STATUS_COLOR[v.status] }) + vehicleWhy(v) +
+      (swap ? Pop.why("serious", fuelSwapHtml(swap)) : "") +
       Pop.sec("Driving") + Pop.row("Speed", v.speed != null ? `${fmtNum(v.speed)}${Pop.unit("km/h")}` : "–") +
       (v.nextStop ? Pop.row("Next stop", esc(v.nextStop)) : "") +
       Pop.row("Autopilot", v.autopilot ? "on" : "off") + (v.driver ? Pop.row("Driver", esc(v.driver)) : "") +
@@ -1157,6 +1257,6 @@ const Vehicles = (() => {
     get trainStations() { return trainStations; },
     get dronePorts() { return dronePorts; },
     stationStatus, stationListeners,
-    TYPES, STATUS_LABEL, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem,
+    TYPES, STATUS_LABEL, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem, fuelSwapSummary,
     networkLayers, drawNetwork, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
 })();
