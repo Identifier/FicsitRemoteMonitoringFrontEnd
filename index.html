@@ -325,6 +325,13 @@
   .mv-note[hidden] { display: none; }
   .mv-note .b { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
   .f-multi.mv-layers { width: auto; min-width: 130px; height: 28px; }
+  .f-multi.mv-texture-btn { width: max-content; min-width: 0; height: 28px; }
+  .mv-texture-menu { z-index: 40; min-width: 140px; }
+  .mv-texture-menu .pop-list { display: flex; flex-direction: column; gap: 2px; }
+  .mv-texture-menu button { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 5px;
+                            padding: 5px 8px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+  .mv-texture-menu button:hover { background: var(--accent-dim); }
+  .mv-texture-menu button.on { color: var(--accent); }
   .mv-menu { z-index: 40; min-width: 220px; }
   .mv-menu .mv-sw { width: 16px; display: inline-flex; justify-content: center; }
   .mv-menu .mv-sw i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
@@ -721,7 +728,7 @@
 <script src="/js/map.js"></script>
 <script>
 "use strict";
-// World bounds of the 8192x8192 in-game map image, same as FRM's own map (Unreal cm).
+// World bounds of the map coordinate space used by the interactive-map tiles (Unreal cm).
 const WORLD = { x0: -324698.16796875, y0: -375000, x1: 425301.83203125, y1: 375000 };
 const IMG = 8192;
 
@@ -736,7 +743,6 @@ let fluidSet = new Set();
 let gameItems = [];
 const itemsReady = fetch("/items.json").then(r => r.json()).then(j => { gameItems = j; fluidSet = fluidNames(); }).catch(() => {});
 
-const mapImg = new Image(); mapImg.src = "/map.avif";
 function worldToImg(x, y) {
   return { x: (x - WORLD.x0) / (WORLD.x1 - WORLD.x0) * IMG, y: (y - WORLD.y0) / (WORLD.y1 - WORLD.y0) * IMG };
 }
