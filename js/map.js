@@ -93,14 +93,18 @@ const Pop = {
  *   animate() -> bool               repaint continuously (~30 fps) while it says something on the map is moving
  *   fitTo() -> [image points], fitLabel   what the Fit button frames (default: the visible point layers)
  *   onPan()                         the user dragged the map
+ *   onFollow(id)                    the map started following a point (a tab that keeps something centred itself should stop)
+ *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
  *   dim                             darkening over the map image (0-1)
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
+ * A layer with glide: ms (players, vehicles) eases its markers to each new position over that long instead of jumping.
+ * locate(id, true) also keeps the map centred on the point (even while it glides) until the user drags the map or picks something else.
  */
 // Players on any map: MapView({ players: true }) adds this layer, and one shared poll keeps every such map updated.
 const PLAYER_COLOR = "#22d3ee";   // cyan: nothing else on the maps uses it
-const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true });
+const playerLayer = () => ({ key: "players", group: "People", label: "Players", color: PLAYER_COLOR, size: 6, shape: "player", top: true, glide: 5000 });   // glide: the poll interval
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
@@ -114,6 +118,28 @@ function runSource(src, ms) {
 const SOURCES = [];
 // FRM 1.5.5+ getPlayer pitch = where the player is looking (-90 down .. 90 up); older FRM always sent 0
 const lookLabel = p => typeof p !== "number" || p === 0 ? "" : Math.abs(p) < 5 ? " · looking ahead" : ` · looking ${p > 0 ? "up" : "down"} ${Math.round(Math.abs(p))}°`;
+// Gliding markers: a point on a glide layer carries gl = { fx, fy, tx, ty, frot, trot, t0, ms } (image px, canvas degrees) and
+// is drawn at glideAt(gl, now): linear from where it was last drawn to where the latest update put it.
+const GLIDE_SNAP_CM = 50000;   // a jump this long (respawn, teleport) is not driving: the marker snaps instead of sliding across the map
+const turnBy = d => ((d % 360) + 540) % 360 - 180;   // the shortest way round, -180..180
+// view glides (Fit, Whole map, and the move onto something the map starts following): duration and ease-out cubic, as goTo
+const VIEW_GLIDE_MS = 350;
+const viewGlideEase = u => 1 - (1 - u) ** 3;
+function glideAt(g, now) {
+  const t = Math.min(1, Math.max(0, (now - g.t0) / g.ms));
+  return { x: g.fx + (g.tx - g.fx) * t, y: g.fy + (g.ty - g.fy) * t, rot: g.frot == null || g.trot == null ? g.trot : g.frot + turnBy(g.trot - g.frot) * t };
+}
+// point q (just built, at its new position) takes over from o, the same thing in the previous update: it starts where o is drawn now
+function glideFrom(q, o, ms, now) {
+  if (!o) return;   // new on the map: appears where it is
+  const f = o.gl ? glideAt(o.gl, now) : { x: o.ip.x, y: o.ip.y, rot: o.rot ?? null };
+  const dx = q.ip.x - f.x, dy = q.ip.y - f.y;
+  if (Math.hypot(dx, dy) * (WORLD.x1 - WORLD.x0) / IMG > GLIDE_SNAP_CM) return;
+  const trot = typeof q.rot === "number" ? q.rot : null, moves = Math.abs(dx) + Math.abs(dy) > 0.01 || (f.rot != null && trot != null && Math.abs(turnBy(trot - f.rot)) > 0.1);
+  if (!moves) return;
+  q.gl = { fx: f.x, fy: f.y, tx: q.ip.x, ty: q.ip.y, frot: f.rot, trot, t0: now, ms, moves };
+  q.ip = { x: f.x, y: f.y }; if (f.rot != null && trot != null) q.rot = f.rot;
+}
 const Players = {
   list: [], maps: new Set(), tabs: new Set(), timer: null, loaded: false, owns: k => k === "players",
   attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, 5000); },
@@ -845,7 +871,7 @@ class MapView {
     const world = opts.world || {}, inOn = world.on || (() => false), replaces = new Set(world.replaces || []);
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
-    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles" }, ...Vehicles.networkLayers(),
+    const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
                     ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
@@ -869,6 +895,7 @@ class MapView {
     this.lgEl.addEventListener("mouseleave", e => this.legendHover(e));
     el.querySelector("canvas").addEventListener("mouseleave", () => this.markLegend(null));
     this.plBtn.addEventListener("contextmenu", e => { e.preventDefault(); this.nextPlayer(-1); });   // right-click: previous player
+    addEventListener("keydown", e => { if (e.key === "Escape" && this.following) this.stopFollow(); });
     this.playerButton();
     this.textureEl = el.querySelector(".mv-texture");
     this.textureMenu = document.createElement("div"); this.textureMenu.className = "popover mv-texture-menu"; document.body.appendChild(this.textureMenu);
@@ -914,7 +941,12 @@ class MapView {
     this.canvas.addEventListener("mousedown", e => { this.anim = null; drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false }; this.dragging = true; this.canvas.classList.add("dragging"); });
     addEventListener("mouseup", e => {
       if (drag && !drag.moved && e.target === this.canvas) {   // a click, not a pan
-        if (this.hoverId) { const p = this.find(this.hoverId); if (p && opts.onClick) opts.onClick(p); }
+        const cr = this.canvas.getBoundingClientRect(), mx = e.clientX - cr.left, my = e.clientY - cr.top;
+        const pl = this.followableAt(mx, my);   // a player arrow (or a vehicle arrow on maps that don't jump to Vehicles), where it's drawn right now
+        const hp = this.nearest(mx, my);   // the marker under the click, where it's drawn now
+        if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.clickFollow(pl);   // unless another marker is nearer
+        else if (hp) { if (hp.id !== this.following?.id) this.stopFollow(); if (opts.onClick) opts.onClick(hp); }   // picking something else
+        else if (opts.onSpot && opts.onSpot(e.clientX - cr.left, e.clientY - cr.top)) { /* the tab used the click */ }
         else if (opts.onNetClick) opts.onNetClick(this.hoverNet || null);   // a belt/pipe network, or empty map (null)
       }
       drag = null; this.dragging = false; this.canvas.classList.remove("dragging");
@@ -922,12 +954,14 @@ class MapView {
     addEventListener("mousemove", e => {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { if (!drag.moved && opts.onPan) opts.onPan(); drag.moved = true; }
+      if (Math.abs(dx) + Math.abs(dy) > 3) { if (!drag.moved) { this.stopFollow(); if (opts.onPan) opts.onPan(); } drag.moved = true; }
       this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.draw();
     });
     this.canvas.addEventListener("contextmenu", e => { e.preventDefault(); hideCargoPop(); MapCtx.open(this, e.clientX, e.clientY); });
     this.canvas.addEventListener("wheel", e => {
       this.anim = null;
+      if (this.following?.glide) this.following.glide.s1 = null;   // zooming by hand: following carries on, centred on the same thing at the new zoom
+      this.opts.onWheel?.();
       e.preventDefault();
       const r = this.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = this.view;
       const s = Math.min(8, Math.max(0.04, v.s * Math.exp(-e.deltaY * 0.0015)));
@@ -1028,7 +1062,9 @@ class MapView {
   // a shared source's points: skipped where the tab draws its own layer with that key
   setShared(key, pts) { if (!this.ownKeys.has(key) && this.layers.some(l => l.key === key)) this.setPoints(key, pts); }
   setPoints(key, pts) {
-    this.points[key] = pts.map(p => ({ ...p, layer: key, ip: worldToImg(p.x, p.y) }));
+    const ms = this.layers.find(l => l.key === key)?.glide, now = performance.now();
+    const old = ms && new Map((this.points[key] || []).map(p => [p.id, p]));   // gliding layers: each marker carries on from where it's drawn now
+    this.points[key] = pts.map(p => { const q = { ...p, layer: key, ip: worldToImg(p.x, p.y) }; if (ms) glideFrom(q, old.get(p.id), ms, now); return q; });
     this.renderButtons();
     if (!this.fitted && this.canvas.clientWidth && this.framePoints().length) this.fit();
     this.draw();
@@ -1245,16 +1281,17 @@ class MapView {
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
-  // Any drag, scroll or resize cancels a glide in progress. The view object is updated in place (others hold it).
+  // Any drag, scroll or resize cancels a glide in progress, and moving the view any other way stops following. The view object is updated in place (others hold it).
   goTo(t, animate) {
+    this.stopFollow();   // any other move of the view ends following
     const v = this.view, r = this.canvas.getBoundingClientRect();
     if (!animate || !r.width) { this.anim = null; Object.assign(v, t); this.draw(); return; }
-    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = 350;
+    const W = r.width / 2, H = r.height / 2, from = { ...v }, t0 = performance.now(), D = VIEW_GLIDE_MS;
     const c0 = { x: (W - from.ox) / from.s, y: (H - from.oy) / from.s }, c1 = { x: (W - t.ox) / t.s, y: (H - t.oy) / t.s };
     const anim = this.anim = {};
     const step = now => {
       if (this.anim !== anim) return;
-      const k = 1 - (1 - Math.min(1, (now - t0) / D)) ** 3;
+      const k = viewGlideEase(Math.min(1, (now - t0) / D));
       const s = Math.exp(Math.log(from.s) + (Math.log(t.s) - Math.log(from.s)) * k);
       const cx = c0.x + (c1.x - c0.x) * k, cy = c0.y + (c1.y - c0.y) * k;
       v.s = s; v.ox = W - cx * s; v.oy = H - cy * s;
@@ -1287,38 +1324,84 @@ class MapView {
   // goes back. After 30 s without a click it starts again from the first online player.
   nextPlayer(dir) {
     const list = Players.order(); if (!list.length) return;
-    const fresh = this.plAt && performance.now() - this.plAt < 30000;
+    const fresh = this.following?.id === this.plId || this.plAt && performance.now() - this.plAt < 30000;
     let i = fresh ? list.findIndex(p => p.ID === this.plId) : -1;
     i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
     this.plId = list[i].ID; this.plAt = performance.now();
-    this.locate(this.plId);
+    this.locate(this.plId, true);   // and keep the map on them
     this.playerButton();
   }
   playerButton() {
     const b = this.plBtn; if (!b) return;
     const list = Players.order(), on = list.filter(p => p.Online).length;
-    const cur = this.plAt && performance.now() - this.plAt < 30000 ? list.findIndex(p => p.ID === this.plId) : -1;
+    const fol = this.following?.id === this.plId, cur = fol || this.plAt && performance.now() - this.plAt < 30000 ? list.findIndex(p => p.ID === this.plId) : -1;
     const icon = '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 15c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
     const text = cur >= 0 ? `${esc(list[cur].Name)}${list[cur].Online ? "" : " (offline)"} <span class="n">${cur + 1}/${list.length}</span>`
                           : `Players <span class="n">${on ? `${on} online` : list.length ? "offline" : "–"}</span>`;
     const html = icon + text, title = !list.length ? "No players to show" :
-      `Centre on ${cur >= 0 && list.length > 1 ? "the next" : "a"} player (online first, then A–Z) · right-click: previous`;
+      fol && cur >= 0 ? `Following ${list[cur].Name}: the map stays on them · click: follow the next player · drag the map or press Esc to stop` :
+      `Centre on ${cur >= 0 && list.length > 1 ? "the next" : "a"} player and follow them (online first, then A–Z) · right-click: previous`;
     // only when it changes: rebuilding the button under the mouse made clicks miss
     if (this.plHtml !== html) { b.innerHTML = html; this.plHtml = html; }
-    b.title = title; b.disabled = !list.length;
+    b.title = title; b.disabled = !list.length; b.classList.toggle("on", fol && cur >= 0);
     clearTimeout(this.plTimer);
-    if (cur >= 0) this.plTimer = setTimeout(() => this.playerButton(), 30000 - (performance.now() - this.plAt) + 50);   // back to "Players"
+    if (cur >= 0 && !fol) this.plTimer = setTimeout(() => this.playerButton(), 30000 - (performance.now() - this.plAt) + 50);   // back to "Players"
   }
-  // fly to a point and pulse it for a few seconds (turns its layer on if needed)
-  locate(id) {
+  // the player arrow under (mx, my), or a vehicle arrow on maps that don't open it in the Vehicles tab (Overview does, Vehicles draws its own):
+  // where it's drawn now, and a bit forgiving (up to 16 px) for small moving arrows
+  followableAt(mx, my) {
+    let best = null, bd = 16;
+    const keys = this.tab === "overview" || this.tab === "vehicles" ? ["players"] : ["players", "veh"];
+    for (const k of keys) if (this.isOn(k)) for (const p of this.points[k] || []) {
+      const s = this.toScreen(p.ip), d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) best._d = bd;
+    return best;
+  }
+  // click on a player / vehicle arrow: follow it (again: stop). A followed player shows in the Players button like one picked with it
+  clickFollow(p) {
+    if (this.following?.id === p.id) { this.stopFollow(); return; }
+    this.locate(p.id, true);
+    if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
+    this.playerButton();
+  }
+  // fly to a point and pulse it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
+  locate(id, follow) {
     const p = this.find(id); if (!p) return;
     const l = this.layers.find(x => x.key === p.layer); if (!l.on) { l.on = true; this.renderButtons(); }
     const r = this.canvas.getBoundingClientRect(), s = Math.max(1, this.view.s);
-    this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
+    if (follow && r.width) this.following = this.startFollow(p, r, s);
+    else this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
     this.focus = { id, until: performance.now() + 4000 };
     const tick = () => { this.draw(); if (this.focus && performance.now() < this.focus.until) requestAnimationFrame(tick); else { this.focus = null; this.draw(); } };
     requestAnimationFrame(tick);
     this.canvas.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there
+  startFollow(p, r, s1) {
+    const v = this.view;
+    this.anim = null;
+    if (this.opts.onFollow) this.opts.onFollow(p.id);
+    return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
+  }
+  // a glide onto the followed thing, from wherever the view is now. Its clock counts frame-to-frame time, at most ~2 frames per frame, so a slow
+  // frame right after the click (drawing the newly zoomed map) can't skip ahead and make the glide look like a jump
+  newGlide(r, s1) {
+    const v = this.view;
+    return { prev: null, elapsed: 0, s0: v.s, s1, cx0: (r.width / 2 - v.ox) / v.s, cy0: (r.height / 2 - v.oy) / v.s };
+  }
+  // the Vehicles tab's own vehicles aren't map points: follow one by asking where it is drawn (image px), gliding there like a followed player
+  followAt(id, pos, zoom) {
+    const r = this.canvas.getBoundingClientRect(); if (!r.width) return;
+    this.anim = null;
+    if (this.opts.onFollow) this.opts.onFollow(id);
+    this.following = { id, pos, glide: this.newGlide(r, zoom && this.view.s < 0.6 ? 0.6 : null) };
+    this.draw();
+  }
+  stopFollow() {
+    if (!this.following) return;
+    this.following = null; this.playerButton();
   }
   highlight(id) { if (id !== this.hoverId) { this.hoverId = id; this.draw(); } }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
@@ -1351,7 +1434,10 @@ class MapView {
   }
   paint() {
     const ctx = this.ctx, r = this.canvas.getBoundingClientRect(), v = this.view;
-    if (!r.width) return;
+    if (!r.width) { this.moving = false; return; }
+    const now0 = this.lastPaint = performance.now();
+    const sliding = this.stepGlide(now0, r), settling = this.stepFollow(now0, r);   // markers slide to their latest spot; the view stays on what it follows
+    this.moving = sliding || settling;
     ctx.clearRect(0, 0, r.width, r.height);
     const sx = Math.max(0, -v.ox / v.s), sy = Math.max(0, -v.oy / v.s);
     const sw = Math.min(IMG - sx, r.width / v.s - Math.max(0, v.ox / v.s)), sh = Math.min(IMG - sy, r.height / v.s - Math.max(0, v.oy / v.s));
@@ -1454,10 +1540,63 @@ class MapView {
       ctx.fillStyle = "rgba(13,16,19,.85)"; ctx.fillRect(x - 3, y - 9, w + 8, 18);
       ctx.fillStyle = p.offline ? "#aab1bd" : "#fff"; ctx.fillText(p.name, x + 1, y);
     }
+    const fp = this.following && this.points[this.following.layer]?.find(p => p.id === this.following.id);
+    if (fp) {   // a dashed ring round what the map is following
+      const s = this.toScreen(fp.ip), l = this.layers.find(x => x.key === fp.layer);
+      ctx.strokeStyle = cssColor(fp.color || l.color); ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(l.size, this.radius(l)) * 1.9 + 6, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
     // something is hovered: over every player who's on, how to get there from where they are
     const goal = this.goalNow();
     if (goal) for (const [p, s, l, rad] of top) if (l.key === "players" && !p.offline && p.id !== goal.id) this.drawWay(r, s, rad, wayTo(p, goal), placed);
     this.drawCoords(r);
+    this.frames();
+  }
+  // markers on glide layers move along their way; true while any still has somewhere to go (so the map keeps repainting)
+  stepGlide(now, r) {
+    let moving = false;
+    for (const l of this.layers) if (l.glide) for (const p of this.points[l.key] || []) {
+      const g = p.gl; if (!g) continue;
+      const c = glideAt(g, now); p.ip.x = c.x; p.ip.y = c.y; p.rot = c.rot;
+      if (l.on && g.moves && now - g.t0 < g.ms && !moving) {   // only worth repainting while it's in view
+        const s = this.toScreen(p.ip); moving = s.x > -20 && s.y > -20 && s.x < r.width + 20 && s.y < r.height + 20;
+      }
+    }
+    return moving;
+  }
+  // repaint while something glides or the view is gliding onto what it follows (~30 fps when following, else ~15 fps: the
+  // markers crawl at map scale, and a busy map is slow to paint); stops by itself when all is still
+  frames() {
+    if (this.frameId || !this.moving) return;
+    this.frameId = requestAnimationFrame(t => {
+      this.frameId = null;
+      if (!this.moving || !this.canvas.clientWidth) return;
+      if (t - this.lastPaint < (this.following ? 30 : 60)) this.frames(); else this.paint();
+    });
+  }
+  // keep the view centred on the followed point (where it is drawn right now); true while the first glide onto it is running
+  stepFollow(now, r) {
+    const f = this.following; if (!f) return false;
+    let p;
+    if (f.pos) { p = { ip: f.pos() }; if (!p.ip) { this.stopFollow(); return false; } }   // a vehicle the Vehicles tab draws itself
+    else {
+      p = this.points[f.layer]?.find(q => q.id === f.id);
+      if (!p || !this.layers.find(l => l.key === f.layer)?.on) { this.stopFollow(); return false; }   // gone, or its layer was switched off
+    }
+    if (this.dragging) return false;
+    const v = this.view, g = f.glide;
+    if (g) {
+      if (g.prev == null) g.prev = now;   // first frame of the glide: still where the view was
+      else { g.elapsed += Math.min(34, Math.max(0, now - g.prev)); g.prev = now; }   // one frame moves the glide on by at most ~2 frames' worth (34 ms):
+    }                                                                              // a slow frame (drawing the newly zoomed map) can't skip ahead
+    const k = g && g.prev != null && g.elapsed > 0 ? viewGlideEase(Math.min(1, g.elapsed / VIEW_GLIDE_MS)) : g ? 0 : 1;
+    if (g) {
+      if (g.s1 != null) v.s = Math.exp(Math.log(g.s0) + (Math.log(g.s1) - Math.log(g.s0)) * k);   // zoom eased in log scale, like goTo
+      if (g.elapsed >= VIEW_GLIDE_MS) f.glide = null;
+    }
+    const cx = g ? g.cx0 + (p.ip.x - g.cx0) * k : p.ip.x, cy = g ? g.cy0 + (p.ip.y - g.cy0) * k : p.ip.y;
+    v.ox = r.width / 2 - cx * v.s; v.oy = r.height / 2 - cy * v.s;
+    return !!f.glide;
   }
   // move the popup to the side of the cursor where it covers the least of the players' bubbles
   popClear(cx, cy) {
