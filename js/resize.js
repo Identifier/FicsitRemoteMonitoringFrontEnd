@@ -11,7 +11,7 @@ const Resize = (() => {
     ["col", ".pgrid > .pcol", "v", 12],
     ["cols", "#tab-progression .pgrid, #tab-inventory .pgrid", "h", 12],
     ["row", ".w-row, .lg-row, .ov-row", "h", 12],
-    ["stack", ".ov-stack", "v", 12],
+    ["stack", ".ov-stack, .vt-stack", "v", 12],
     ["tiles", ".tiles.compact", "h", 8],
   ];
   const MIN = { v: 60, h: 90 }, MIN_TILE = 70;

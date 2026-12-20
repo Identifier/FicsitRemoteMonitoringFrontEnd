@@ -861,7 +861,7 @@ const Vehicles = (() => {
   // the map only repaints continuously while something on it moves: a vehicle gliding to its latest position, or the
   // pulsing rings round a focused vehicle and its stops
   function mapMoving() {
-    if (hoverId || followId) return true;
+    if (hoverId || followId || stHoverStation || pickedStation) return true;
     const now = performance.now();
     for (const m of motion.values())
       if (now - m.t0 < POLL_MS && (Math.abs(m.tx - m.fx) + Math.abs(m.ty - m.fy) > 0.01 || Math.abs(m.trot - m.frot) > 0.1)) return true;
@@ -1085,8 +1085,20 @@ const Vehicles = (() => {
     const focusStops = focusV && focusV.route && focusV.route.length ? new Set(focusV.route.map(w => w.name)) : null;
     const focusDrone = focusV && focusV.type === "Drone" ? focusV : null;
     const focusPorts = focusDrone ? focusStops : null;
-    drawNetwork(vmap, k => layers[k], { stops: focusStops, drone: !!focusDrone,
-      link: l => focusPorts && focusPorts.size === 2 && l.names.every(n => focusPorts.has(n)) });
+    // hovered (or clicked) row in the Stations table: that station stands out, other stations fade; a paired drone
+    // port and the route between the two ports stand out too
+    const stId = !focusV && (stHoverStation || pickedStation);
+    const focusSt = stId ? stations.find(s => s.id === stId) : null;
+    const stPeer = focusSt && focusSt.kind === "drone" && focusSt.paired ? dronePorts.find(p => p.Name === focusSt.paired) : null;
+    const stNames = focusSt ? new Set([focusSt.name, ...(stPeer ? [stPeer.Name] : [])]) : null;
+    drawNetwork(vmap, k => layers[k], focusSt
+      ? { stops: stNames, drone: !!stPeer, link: l => !!stPeer && l.names.every(n => stNames.has(n)) }
+      : { stops: focusStops, drone: !!focusDrone, link: l => focusPorts && focusPorts.size === 2 && l.names.every(n => focusPorts.has(n)) });
+    if (focusSt) {
+      const color = STATION_COLOR[focusSt.kind] || STATION_COLOR.truck;
+      if (focusSt.location) drawStopHighlight({ location: focusSt.location, Name: focusSt.name }, color, focusSt.type, false, now);
+      if (stPeer?.location) drawStopHighlight(stPeer, STATION_COLOR.drone, "paired", false, now);
+    }
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
       const { list, color } = stopsFor(focusV);
@@ -1134,7 +1146,7 @@ const Vehicles = (() => {
   }
 
   // ---- stations table --------------------
-  let stTable, stations = [], pickedStation = null, stTimer;
+  let stTable, stations = [], pickedStation = null, stHoverStation = null, stTimer;
   const dash = `<span class="muted">—</span>`;
   const itemBits = (list, empty) => {
     const items = (list || []).filter(i => i.amount > 0);
@@ -1232,9 +1244,11 @@ const Vehicles = (() => {
       const tr = e.target.closest("tr[data-st]");
       for (const row of $("stTable").querySelectorAll("tr.hl")) if (row !== tr) row.classList.remove("hl");
       if (tr) tr.classList.add("hl");
+      stHoverStation = tr ? tr.dataset.st : null;   // highlights the station on the map (see draw)
     });
     $("stTable").addEventListener("mouseleave", () => {
       for (const row of $("stTable").querySelectorAll("tr.hl")) row.classList.remove("hl");
+      stHoverStation = null;
     });
   }
 
@@ -1242,8 +1256,8 @@ const Vehicles = (() => {
   function init() {
     root.innerHTML = `
       <div class="mt-left">
-        <div class="pgrid"><div class="pcol">
-          <div class="vt-table">
+        <div class="vt-stack">
+          <section class="card vt-table">
             <div class="map-head vt-head"><h2>Vehicles</h2><span class="hint" id="fCount"></span><button class="b" id="fClear">Clear filters</button></div>
             <div class="table-wrap" id="tableWrap">
               <table id="table">
@@ -1255,12 +1269,12 @@ const Vehicles = (() => {
                 <tbody id="tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
           <section class="card st-card">
             <div class="card-head"><h2>Stations</h2><span class="hint" id="stCount"></span><button class="b" id="stClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="stTable"></div>
           </section>
-        </div></div>
+        </div>
       </div>
       <section class="card map-panel veh-map"><div id="vehMap"></div></section>`;
     banner = document.createElement("div"); banner.className = "banner"; root.before(banner);

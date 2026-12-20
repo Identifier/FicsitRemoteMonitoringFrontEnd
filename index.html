@@ -387,11 +387,11 @@
     #tab-production .detail-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     #tab-production .detail-lists { grid-template-columns: 1fr; }
     #tab-power .pgrid { grid-template-columns: minmax(0, 1fr); }
-    #tab-vehicles .pgrid { grid-template-columns: minmax(0, 1fr); }
-    #tab-vehicles .vt-table, #tab-vehicles .st-card { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
-    #tab-vehicles .vt-table { flex: 1.15; }
-    #tab-vehicles .vt-table .table-wrap, #tab-vehicles .st-card .table-wrap { flex: 1; min-height: 0; max-height: none; }
-    #tab-vehicles .st-card { padding: 10px 12px; }
+    /* Vehicles + Stations stacked in the left column, with a draggable gap between them (js/resize.js) */
+    #tab-vehicles .vt-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+    #tab-vehicles .vt-stack > .card { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 10px 12px; overflow: hidden; }
+    #tab-vehicles .vt-stack > .vt-table { flex-grow: 1.15; }
+    #tab-vehicles .vt-stack .table-wrap { flex: 1; min-height: 0; max-height: none; }
     #tab-vehicles .st-card td { white-space: normal; line-height: 1.35; }
     #tab-power .w-chart { flex: 1.35; } #tab-power .w-gens { flex: 1.4; }
     #tab-power .w-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
@@ -448,7 +448,17 @@
   .xp-btn:hover { color: var(--accent); border-color: var(--accent); opacity: 1; }
   .card.has-xp > .card-head { padding-right: 34px; }
   .card.has-xp > .mapview .mv-head { padding-right: 34px; }
+  /* narrow windows: the two tables and the map stack in normal flow and the page scrolls. The panels keep their
+     content height here (no flex-basis 0), so the map never ends up on top of them. */
+  #tab-vehicles .vt-stack { display: flex; flex-direction: column; gap: 12px; }
+  #tab-vehicles .vt-stack > .card { margin: 0; padding: 10px 12px; }
+  #tab-vehicles .vt-table > .vt-head { margin-bottom: 8px; }
+  @media (max-width: 1199px) {
+    #tab-vehicles .vt-stack > .card { flex: none !important; height: auto !important; }   /* ignore sizes dragged on desktop */
+    #tab-vehicles .vt-stack { margin-bottom: 14px; }   /* same gap as between cards, before the map below */
+  }
   .vt-table > .xp-btn { top: 12px; right: 0; }   /* beside the table's title, like the cards */
+  .card.vt-table > .xp-btn { top: 8px; right: 8px; }
   .vt-head .b { margin-left: auto; } .vt-table.has-xp > .vt-head { padding-right: 34px; }
   .xp-on > .vt-head { margin-top: 0; }
   body.xp-open { overflow: hidden; }
