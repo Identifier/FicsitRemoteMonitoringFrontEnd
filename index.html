@@ -70,7 +70,6 @@
   td.num .cell, td .pill, td .type { white-space: nowrap; }
   td .pill + .muted { font-size: 12px; }
   td.cargo .cell { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  td.fuel .cell { display: block; white-space: nowrap; overflow-wrap: normal; }
   td.vid .cell { -webkit-line-clamp: unset; display: block; line-height: 1.3; }
   td.vid .vname { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   td.vid .sub { font-size: 12px; line-height: 15px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
@@ -172,7 +171,9 @@
   .with-icon.recipe { white-space: normal; }
   .with-icon.recipe .icon { flex: none; }
 
+  .vt-table { min-width: 0; }
   .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
+  .vt-table > .map-head { margin-top: 0; }
   .map-head h2 { margin: 0; font-size: 15px; }
   .map-head .hint { color: var(--muted); font-size: 12px; }
   .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
@@ -378,6 +379,12 @@
     #tab-production .detail-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     #tab-production .detail-lists { grid-template-columns: 1fr; }
     #tab-power .pgrid { grid-template-columns: minmax(0, 1fr); }
+    #tab-vehicles .pgrid { grid-template-columns: minmax(0, 1fr); }
+    #tab-vehicles .vt-table, #tab-vehicles .st-card { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
+    #tab-vehicles .vt-table { flex: 1.15; }
+    #tab-vehicles .vt-table .table-wrap, #tab-vehicles .st-card .table-wrap { flex: 1; min-height: 0; max-height: none; }
+    #tab-vehicles .st-card { padding: 10px 12px; }
+    #tab-vehicles .st-card td { white-space: normal; line-height: 1.35; }
     #tab-power .w-chart { flex: 1.35; } #tab-power .w-gens { flex: 1.4; }
     #tab-power .w-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
     #tab-power .w-row > .card { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 10px 12px; }

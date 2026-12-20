@@ -20,7 +20,7 @@ var (
 	jsPath   = regexp.MustCompile(`^/js/[a-z0-9-]+\.js$`)
 	imgPath  = regexp.MustCompile(`^/img/(icons/)?[a-z0-9-]+\.png$`)
 	reqLog   = log.New(os.Stderr, "", 0)
-	noLogFor = []string{"/api/", "/hist/", "/sinks", "/hypertubes", "/update/status"} // polling would flood the console
+	noLogFor = []string{"/api/", "/hist/", "/sinks", "/hypertubes", "/stations", "/update/status"} // polling would flood the console
 )
 
 const iconFallback = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12" fill="#8993a4" fill-opacity=".12" stroke="#8993a4" stroke-width="1.5"/><text x="16" y="24" fill="#8993a4" font-family="Arial,sans-serif" font-size="23" font-weight="600" text-anchor="middle">?</text></svg>`
@@ -86,6 +86,8 @@ func route(w http.ResponseWriter, r *http.Request) {
 		serveCached(w, r, sinksCache)
 	case p == "/hypertubes":
 		serveCached(w, r, hyperCache)
+	case p == "/stations":
+		serveStations(w, r)
 	case p == "/hist/extractors":
 		sendValue(w, r, hist.extractorsJSON())
 	case p == "/hist/power" || p == "/hist/production" || p == "/hist/sink":
@@ -205,6 +207,15 @@ func logistics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendBody(w, r, 200, b, map[string]string{"X-Age": strconv.Itoa(int(time.Since(t).Seconds()))})
+}
+
+func serveStations(w http.ResponseWriter, r *http.Request) {
+	rows, err := buildStations()
+	if err != nil {
+		sendBody(w, r, 502, newBody(jsonError(err.Error())), nil)
+		return
+	}
+	sendValue(w, r, rows)
 }
 
 func serveCached(w http.ResponseWriter, r *http.Request, c *cachedJSON) {

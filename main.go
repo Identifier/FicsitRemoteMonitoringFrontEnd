@@ -12,6 +12,7 @@
 //	/hist/extractors          each extractor's average output over the last 10 and 60 minutes (kept in memory only)
 //	/sinks                    each AWESOME Sink and the machines whose belts lead into it (worked out at most once a minute)
 //	/hypertubes               tube networks, entrances (power) and the open ends rides shoot out of (at most every 30 s)
+//	/stations                 truck, train and drone stations combined for the Vehicles tab (from FRM's station lists)
 //	/logistics                every belt, conveyor lift and pipe (tier, production / power) and their networks, plus pipe head
 //	                          lift: pumps and pipe runs higher than their source can push (worked out every 60 s while a page
 //	                          shows them, every 5 min for a page in the background, else not at all)
