@@ -41,8 +41,8 @@ const Vehicles = (() => {
   let hasSpeed = false;       // patched FRM reports autopilot speed (LocationSource field present)
   const layers = new Proxy({}, { get: (_, k) => vmap.isOn(k) });   // map layer toggles (state lives in the shared map)
 
-  const MULTI_KEYS = ["type", "status", "next", "route", "near", "cargo"];
-  const DEFAULT_FILTERS = { id: "", type: [], status: [], speed: "", next: [], route: [], routeMode: "any", cargo: [], cargoMode: "any", fill: "", near: [], auto: "" };
+  const MULTI_KEYS = ["type", "status", "fuel", "next", "route", "near", "cargo"];
+  const DEFAULT_FILTERS = { id: "", type: [], status: [], speed: "", fuel: [], next: [], route: [], routeMode: "any", cargo: [], cargoMode: "any", fill: "", near: [], auto: "" };
   const freshFilters = () => ({ ...DEFAULT_FILTERS, ...Object.fromEntries(MULTI_KEYS.map(k => [k, []])) });
   let filters = loadFilters();
 
@@ -55,7 +55,7 @@ const Vehicles = (() => {
       if (typeof f.cargo === "string") f.cargo = f.cargo ? [legacyCargo[f.cargo] || f.cargo.replace(/^item:/, "")] : [];
       if (f.speed === "unknown") f.speed = "";
       for (const k of MULTI_KEYS) if (!Array.isArray(f[k])) f[k] = f[k] && typeof f[k] === "string" && k !== "route" ? [f[k]] : [];
-      delete f.fuel;
+      f.fuel = f.fuel.filter(x => !["__electric", "__no_fuel", "__unknown"].includes(x));
       return f;
     } catch { return freshFilters(); }
   }
@@ -208,6 +208,35 @@ const Vehicles = (() => {
       return `${v.type} going to ${stop}`;
     return `${v.type} ${shortId(v.id)}`;
   }
+  const fuelNumber = n => n.toLocaleString(undefined, { maximumSignificantDigits: 4 });
+  function fuelDetails(v) {
+    if (v.type === "Train") return { note: "Trains use electricity, not vehicle fuel." };
+    if (v.type === "Factory Cart") return { note: "Factory carts do not need fuel." };
+    if (v.type === "Drone") {
+      const f = dronePorts.find(p => p.Name === v.home)?.ActiveFuel;
+      const name = f && f.FuelName && f.FuelName !== "N/A" ? f.FuelName : "";
+      const rate = name && Number.isFinite(f.EstimatedFuelCostRate) && f.EstimatedFuelCostRate > 0 ? f.EstimatedFuelCostRate : null;
+      return { name, rate, note: rate === null ? "No active fuel estimate is available from the home port."
+        : "The home port's estimated fuel supply rate for continuous trips." };
+    }
+    const names = [...new Set((v.fuel || []).map(f => f.Name).filter(Boolean))];
+    const name = names.length === 1 ? names[0] : "";
+    const energy = gameItems.find(i => i.name === name)?.energy;
+    const mw = Number.isFinite(v.fuelUse) && v.fuelUse >= 0 ? v.fuelUse : null;
+    const converted = name && Number.isFinite(energy) && energy > 0 && mw !== null ? mw * 60 / energy : null;
+    const rate = Number.isFinite(converted) ? converted : null;
+    const note = `${mw === null ? "FRM's fuel consumption value is unavailable." : `FRM reports ${fuelNumber(mw)} MW.`} ` +
+      (rate === null ? "An items/min estimate requires one known fuel in the fuel slot and its energy value. "
+        : "Converted using the fuel slot item's energy value. ") +
+      "This is not a measured average and may not reflect vehicle activity. The fuel slot may not be the item currently burning.";
+    return { name, rate, note };
+  }
+  const fuelFilterValue = v => fuelDetails(v).name || "";
+  function fuelOptions() {
+    const names = uniq([...vehicles.map(fuelFilterValue), ...filters.fuel]);
+    return names.map(n => ({ value: n, label: icon(n, "icon sm") + esc(n) }));
+  }
+
   const COLS = [
     { key: "id", label: "Vehicle", val: vehicleName,
       // name (two lines at most, hover for the rest), then the ID the maps show and a train's makeup
@@ -229,6 +258,14 @@ const Vehicles = (() => {
       cell: v => v.speed === null ? `<span class="muted">—</span>` : v.speed.toFixed(0),
       filter: { kind: "select", all: "Any speed", options: () => [{ value: "stopped", label: "Stopped (≤1)" }, { value: "moving", label: "Moving (>1)" }],
         test: (v, q) => Number.isFinite(v.speed) && (q === "moving" ? v.speed > 1 : v.speed <= 1) } },
+    { key: "fuel", label: "Fuel", cls: "fuel", title: "Estimated fuel per minute; hover for details", val: v => fuelDetails(v).rate ?? -1,
+      cell: v => {
+        const { name, rate } = fuelDetails(v);
+        const text = rate == null ? "—/min" : `~${fuelNumber(rate)}/min`;
+        return name ? `<span class="with-icon" aria-label="${esc(`${name} ${text}`)}">${icon(name, "icon sm")}${text}</span>`
+          : `<span class="muted">—</span>`;
+      },
+      filter: { kind: "multi", all: "Any fuel", search: true, searchLabel: "Find fuel…", options: fuelOptions, get: fuelFilterValue } },
     { key: "next", label: "Next stop", val: v => v.nextStop,
       cell: v => v.route === null ? `<span class="muted">n/a</span>` : v.nextStop ? esc(v.nextStop) : `<span class="muted">—</span>`,
       filter: { kind: "multi", all: "Any stop", unit: "stations", search: true, options: stationOptions, get: v => v.nextStop } },
@@ -324,7 +361,7 @@ const Vehicles = (() => {
   // how far each column may shrink when fitting the panel (text columns wrap, so they give up most)
   // (sized so content never clips: "Factory Cart" + image, "100%" + bar, "1 loco+2 cars")
   const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
-                      speed: 62, fill: 88, auto: 50 };
+                      speed: 62, fuel: 108, fill: 88, auto: 50 };
   function layoutColumns() {
     if (!layoutPending || !vehicles.length) return;
     layoutPending = false;
@@ -554,12 +591,17 @@ const Vehicles = (() => {
       rowH = ROW_H_DEFAULT; applyRowHeight(); try { localStorage.removeItem("vt.rowh"); } catch {}
     });
 
-    // hover popups: cargo items, or full text for clamped cells
+    // hover popups: fuel details, cargo items, or full text for clamped cells
     $("tbody").addEventListener("mousemove", e => {
       if (document.body.classList.contains("row-resizing")) return hideCargoPop();
       const td = e.target.closest("td"), tr = td && td.closest("tr[data-id]");
       if (!tr) return hideCargoPop();
-      if (td.classList.contains("cargo")) {
+      if (td.classList.contains("fuel")) {
+        const v = vehicles.find(x => x.id === tr.dataset.id);
+        if (!v) return hideCargoPop();
+        const { name, note } = fuelDetails(v);
+        setCargoPopHtml(`<div class="head">${esc(name || "Fuel")}</div><div class="row"><span>${esc(note)}</span></div>`);
+      } else if (td.classList.contains("cargo")) {
         const v = !tr.classList.contains("cargo-open") && vehicles.find(x => x.id === tr.dataset.id);
         if (!v || !v.items.length) return hideCargoPop();
         setCargoPopHtml(`<div class="head">${esc(v.type)} ${esc(shortId(v.id))}${v.consist ? ` (${esc(v.consist)})` : ""} · ${(v.fill * 100).toFixed(0)}% full</div>` +
@@ -1091,7 +1133,7 @@ const Vehicles = (() => {
     }
   }
 
-  // ---- stations table (fuel lives here, not on the Vehicles table) --------------------
+  // ---- stations table --------------------
   let stTable, stations = [], pickedStation = null, stTimer;
   const dash = `<span class="muted">—</span>`;
   const itemBits = (list, empty) => {
