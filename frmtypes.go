@@ -42,6 +42,7 @@ type Amount struct {
 	Name            string
 	ClassName       string
 	Amount          float64
+	MaxAmount       float64
 	CurrentProd     float64
 	MaxProd         float64
 	CurrentConsumed float64

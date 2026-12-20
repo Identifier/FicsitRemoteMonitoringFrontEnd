@@ -41,8 +41,8 @@ const Vehicles = (() => {
   let hasSpeed = false;       // patched FRM reports autopilot speed (LocationSource field present)
   const layers = new Proxy({}, { get: (_, k) => vmap.isOn(k) });   // map layer toggles (state lives in the shared map)
 
-  const MULTI_KEYS = ["type", "status", "fuel", "next", "route", "near", "cargo"];
-  const DEFAULT_FILTERS = { id: "", type: [], status: [], speed: "", fuel: [], next: [], route: [], routeMode: "any", cargo: [], cargoMode: "any", fill: "", near: [], auto: "" };
+  const MULTI_KEYS = ["type", "status", "next", "route", "near", "cargo"];
+  const DEFAULT_FILTERS = { id: "", type: [], status: [], speed: "", next: [], route: [], routeMode: "any", cargo: [], cargoMode: "any", fill: "", near: [], auto: "" };
   const freshFilters = () => ({ ...DEFAULT_FILTERS, ...Object.fromEntries(MULTI_KEYS.map(k => [k, []])) });
   let filters = loadFilters();
 
@@ -55,7 +55,7 @@ const Vehicles = (() => {
       if (typeof f.cargo === "string") f.cargo = f.cargo ? [legacyCargo[f.cargo] || f.cargo.replace(/^item:/, "")] : [];
       if (f.speed === "unknown") f.speed = "";
       for (const k of MULTI_KEYS) if (!Array.isArray(f[k])) f[k] = f[k] && typeof f[k] === "string" && k !== "route" ? [f[k]] : [];
-      f.fuel = f.fuel.filter(x => !["__electric", "__no_fuel", "__unknown"].includes(x));
+      delete f.fuel;
       return f;
     } catch { return freshFilters(); }
   }
@@ -208,35 +208,6 @@ const Vehicles = (() => {
       return `${v.type} going to ${stop}`;
     return `${v.type} ${shortId(v.id)}`;
   }
-  const fuelNumber = n => n.toLocaleString(undefined, { maximumSignificantDigits: 4 });
-  function fuelDetails(v) {
-    if (v.type === "Train") return { note: "Trains use electricity, not vehicle fuel." };
-    if (v.type === "Factory Cart") return { note: "Factory carts do not need fuel." };
-    if (v.type === "Drone") {
-      const f = dronePorts.find(p => p.Name === v.home)?.ActiveFuel;
-      const name = f && f.FuelName && f.FuelName !== "N/A" ? f.FuelName : "";
-      const rate = name && Number.isFinite(f.EstimatedFuelCostRate) && f.EstimatedFuelCostRate > 0 ? f.EstimatedFuelCostRate : null;
-      return { name, rate, note: rate === null ? "No active fuel estimate is available from the home port."
-        : "The home port's estimated fuel supply rate for continuous trips." };
-    }
-    const names = [...new Set((v.fuel || []).map(f => f.Name).filter(Boolean))];
-    const name = names.length === 1 ? names[0] : "";
-    const energy = gameItems.find(i => i.name === name)?.energy;
-    const mw = Number.isFinite(v.fuelUse) && v.fuelUse >= 0 ? v.fuelUse : null;
-    const converted = name && Number.isFinite(energy) && energy > 0 && mw !== null ? mw * 60 / energy : null;
-    const rate = Number.isFinite(converted) ? converted : null;
-    const note = `${mw === null ? "FRM's fuel consumption value is unavailable." : `FRM reports ${fuelNumber(mw)} MW.`} ` +
-      (rate === null ? "An items/min estimate requires one known fuel in the fuel slot and its energy value. "
-        : "Converted using the fuel slot item's energy value. ") +
-      "This is not a measured average and may not reflect vehicle activity. The fuel slot may not be the item currently burning.";
-    return { name, rate, note };
-  }
-  const fuelFilterValue = v => fuelDetails(v).name || "";
-  function fuelOptions() {
-    const names = uniq([...vehicles.map(fuelFilterValue), ...filters.fuel]);
-    return names.map(n => ({ value: n, label: icon(n, "icon sm") + esc(n) }));
-  }
-
   const COLS = [
     { key: "id", label: "Vehicle", val: vehicleName,
       // name (two lines at most, hover for the rest), then the ID the maps show and a train's makeup
@@ -258,14 +229,6 @@ const Vehicles = (() => {
       cell: v => v.speed === null ? `<span class="muted">—</span>` : v.speed.toFixed(0),
       filter: { kind: "select", all: "Any speed", options: () => [{ value: "stopped", label: "Stopped (≤1)" }, { value: "moving", label: "Moving (>1)" }],
         test: (v, q) => Number.isFinite(v.speed) && (q === "moving" ? v.speed > 1 : v.speed <= 1) } },
-    { key: "fuel", label: "Fuel", cls: "fuel", title: "Estimated fuel per minute; hover for details", val: v => fuelDetails(v).rate ?? -1,
-      cell: v => {
-        const { name, rate } = fuelDetails(v);
-        const text = rate == null ? "—/min" : `~${fuelNumber(rate)}/min`;
-        return name ? `<span class="with-icon" aria-label="${esc(`${name} ${text}`)}">${icon(name, "icon sm")}${text}</span>`
-          : `<span class="muted">—</span>`;
-      },
-      filter: { kind: "multi", all: "Any fuel", search: true, searchLabel: "Find fuel…", options: fuelOptions, get: fuelFilterValue } },
     { key: "next", label: "Next stop", val: v => v.nextStop,
       cell: v => v.route === null ? `<span class="muted">n/a</span>` : v.nextStop ? esc(v.nextStop) : `<span class="muted">—</span>`,
       filter: { kind: "multi", all: "Any stop", unit: "stations", search: true, options: stationOptions, get: v => v.nextStop } },
@@ -361,7 +324,7 @@ const Vehicles = (() => {
   // how far each column may shrink when fitting the panel (text columns wrap, so they give up most)
   // (sized so content never clips: "Factory Cart" + image, "100%" + bar, "1 loco+2 cars")
   const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
-                      speed: 62, fuel: 108, fill: 88, auto: 50 };
+                      speed: 62, fill: 88, auto: 50 };
   function layoutColumns() {
     if (!layoutPending || !vehicles.length) return;
     layoutPending = false;
@@ -591,17 +554,12 @@ const Vehicles = (() => {
       rowH = ROW_H_DEFAULT; applyRowHeight(); try { localStorage.removeItem("vt.rowh"); } catch {}
     });
 
-    // hover popups: fuel details, cargo items, or full text for clamped cells
+    // hover popups: cargo items, or full text for clamped cells
     $("tbody").addEventListener("mousemove", e => {
       if (document.body.classList.contains("row-resizing")) return hideCargoPop();
       const td = e.target.closest("td"), tr = td && td.closest("tr[data-id]");
       if (!tr) return hideCargoPop();
-      if (td.classList.contains("fuel")) {
-        const v = vehicles.find(x => x.id === tr.dataset.id);
-        if (!v) return hideCargoPop();
-        const { name, note } = fuelDetails(v);
-        setCargoPopHtml(`<div class="head">${esc(name || "Fuel")}</div><div class="row"><span>${esc(note)}</span></div>`);
-      } else if (td.classList.contains("cargo")) {
+      if (td.classList.contains("cargo")) {
         const v = !tr.classList.contains("cargo-open") && vehicles.find(x => x.id === tr.dataset.id);
         if (!v || !v.items.length) return hideCargoPop();
         setCargoPopHtml(`<div class="head">${esc(v.type)} ${esc(shortId(v.id))}${v.consist ? ` (${esc(v.consist)})` : ""} · ${(v.fill * 100).toFixed(0)}% full</div>` +
@@ -626,6 +584,7 @@ const Vehicles = (() => {
       cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
       followId = followId === id ? null : id;
       if (followId) startFollow(followId, true); else vmap.stopFollow();   // one thing at a time: not a player too
+      if (pickedStation) { pickedStation = null; if (stTable) stTable.render(stations); }
       renderTable(); hideCargoPop();
     });
   }
@@ -830,7 +789,14 @@ const Vehicles = (() => {
       if (vmap.dragging) return;
       const r = canvas.getBoundingClientRect(), hit = vehicleAt(e.clientX - r.left, e.clientY - r.top);
       setHover(hit ? hit.v.id : null);
-      if (hit) scrollRowIntoView(document.querySelector(`tr[data-id="${CSS.escape(hit.v.id)}"]`));
+      if (hit) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(hit.v.id)}"]`));
+      else {
+        const st = stationAt(e.clientX - r.left, e.clientY - r.top);
+        if (st && stTable) {
+          const tr = $("stTable").querySelector(`tr[data-st="${CSS.escape(st.s.ID)}"]`);
+          if (tr) { for (const row of $("stTable").querySelectorAll("tr.hl")) row.classList.remove("hl"); tr.classList.add("hl"); scrollRowIntoView(tr); }
+        }
+      }
     });
     // what's under the cursor, for the legend (vehicles and stations are drawn by this tab, not as map points)
     vmap.opts.legendAt = (mx, my) => {
@@ -875,6 +841,12 @@ const Vehicles = (() => {
   function centerOn(id, zoom) {
     const m = motion.get(id); if (!m) return;
     const r = canvas.getBoundingClientRect(), p = interp(m, performance.now());
+    if (zoom && view.s < 0.6) view.s = 0.6;
+    view.ox = r.width / 2 - p.x * view.s; view.oy = r.height / 2 - p.y * view.s;
+  }
+  function centerOnLoc(loc, zoom) {
+    if (!loc || !canvas) return;
+    const r = canvas.getBoundingClientRect(), p = worldToImg(loc.x, loc.y);
     if (zoom && view.s < 0.6) view.s = 0.6;
     view.ox = r.width / 2 - p.x * view.s; view.oy = r.height / 2 - p.y * view.s;
   }
@@ -1119,27 +1091,141 @@ const Vehicles = (() => {
     }
   }
 
+  // ---- stations table (fuel lives here, not on the Vehicles table) --------------------
+  let stTable, stations = [], pickedStation = null, stTimer;
+  const dash = `<span class="muted">—</span>`;
+  const itemBits = (list, empty) => {
+    const items = (list || []).filter(i => i.amount > 0);
+    if (!items.length) return empty;
+    return items.map(i => {
+      const fluid = fluidSet.has(i.name);
+      const amt = fluid && (i.amount > 500 || (i.max || 0) > 50000) ? i.amount / 1000 : i.amount;
+      return `<span class="with-icon">${icon(i.name, "icon sm")}${esc(i.name)} ${fluid ? fmtNum(amt, 1) + " m³" : "×" + fmtNum(amt)}</span>`;
+    }).join("<br>");
+  };
+  const fuelCell = r => {
+    if (r.kind === "train") return `<span class="muted">electric</span>`;
+    if (r.fuel && r.fuel.length) return itemBits(r.fuel, dash);
+    if (r.fuelNote && r.fuelNote !== "empty") return `<span class="muted">${esc(r.fuelNote)}</span>`;
+    return `<span class="muted">empty</span>`;
+  };
+  const fuelFilter = r => r.kind === "train" ? "Electric" : (r.fuel && r.fuel[0] ? r.fuel[0].name : (r.fuelNote && r.fuelNote !== "empty" ? r.fuelNote.replace(/ \(none stored\)$/, "") : "Empty"));
+  function renderStations(rows) {
+    stations = rows || [];
+    if (!stTable) return;
+    stTable.render(stations);
+    const n = stTable.filtered.length, all = stations.length;
+    $("stCount").textContent = stTable.hasFilters() ? `${n} of ${all}` : `${all}`;
+    $("stClear").disabled = !stTable.hasFilters();
+  }
+  async function pollStations() {
+    if (activeTab !== "vehicles" || !stTable) return;
+    try {
+      const r = await fetch("/stations", { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      renderStations(j);
+    } catch (e) {
+      if (!stations.length) {
+        $("stCount").textContent = "";
+        stTable.render([]);
+        stTable.body.innerHTML = `<tr><td colspan="${stTable.cols.length}" class="muted">${esc(e.message || "Stations unavailable.")}</td></tr>`;
+      }
+    }
+  }
+  function bindStationTable() {
+    stTable = new DataTable($("stTable"), [
+      { key: "name", label: "Station", minW: 140, val: r => r.name || r.id,
+        filter: { text: r => `${r.name} ${r.id} ${shortId(r.id)}`, placeholder: "#id or name" },
+        cell: r => `<span class="vname">${esc(r.name || r.type)}</span><span class="sub muted">${esc(shortId(r.id))}</span>` },
+      { key: "type", label: "Type", minW: 120, val: r => r.type,
+        filter: { value: r => r.type, noun: "types", all: () => ["Truck Station", "Fluid Truck Station", "Train Station", "Drone Port"].map(v => ({ value: v })) },
+        cell: r => esc(r.type) },
+      { key: "status", label: "Status", minW: 100, val: r => r.status || "",
+        filter: { value: r => r.status || "Unknown", noun: "statuses" },
+        cell: r => r.status ? esc(r.status) : dash },
+      { key: "mode", label: "Mode", minW: 90, title: "Load / unload when FRM reports it", val: r => r.mode || "",
+        filter: { value: r => r.mode || "—", noun: "modes" },
+        cell: r => r.mode ? esc(r.mode) : dash },
+      { key: "fuel", label: "Fuel", minW: 130, val: r => fuelFilter(r),
+        filter: { value: fuelFilter, noun: "fuels", label: v => v === "Empty" || v === "Electric" ? v : icon(v, "icon sm") + esc(v) },
+        cell: fuelCell },
+      { key: "inv", label: "Inventory", minW: 140, val: r => (r.inventory || []).map(i => i.name).join(" "),
+        filter: { value: r => (r.inventory || []).map(i => i.name), noun: "items", label: v => icon(v, "icon sm") + esc(v) },
+        cell: r => itemBits(r.inventory, `<span class="muted">empty</span>`) },
+      { key: "power", label: "Power", minW: 90, num: true, val: r => r.power ? r.power.powerConsumed : -1,
+        filter: { value: r => !r.power || r.power.circuitId < 0 ? "No power" : r.power.fuseTriggered ? "Fuse tripped" : "Powered", noun: "",
+          all: () => ["Powered", "No power", "Fuse tripped"].map(v => ({ value: v })) },
+        cell: r => !r.power ? dash : r.power.fuseTriggered ? `<span class="bad-text">fuse</span>`
+          : r.power.circuitId < 0 ? `<span class="muted">none</span>`
+          : `${fmtNum(r.power.powerConsumed, 1)} MW` },
+      { key: "extra", label: "Details", minW: 130, val: r => r.paired || (r.replaceFuel == null ? "" : r.replaceFuel ? "replace on" : "replace off") || (r.platforms ? r.platforms.length : 0),
+        filter: { text: r => [r.paired, r.replaceFuel == null ? "" : r.replaceFuel ? "replace differing fuel on" : "replace differing fuel off",
+          r.docked != null ? `${r.docked} docked` : "", r.platforms ? `${r.platforms.length} platforms` : ""].join(" "), placeholder: "paired, platforms…" },
+        cell: r => {
+          const bits = [];
+          if (r.kind === "drone") bits.push(r.paired ? `paired with ${esc(r.paired)}` : `<span class="warn-text">not paired</span>`);
+          if (r.kind === "train") bits.push(`${(r.platforms || []).length} platform${(r.platforms || []).length === 1 ? "" : "s"}`);
+          if (r.docked != null) bits.push(`${fmtNum(r.docked)} docked`);
+          if (r.replaceFuel != null) bits.push(r.replaceFuel ? "replace fuel on" : "replace fuel off");
+          return bits.join("<br>") || dash;
+        } },
+    ], { sortKey: "type", dir: 1, storeKey: "st.sort", empty: "No stations found.",
+         onFilter: () => { const n = stTable.filtered.length, all = stations.length; $("stCount").textContent = stTable.hasFilters() ? `${n} of ${all}` : `${all}`; $("stClear").disabled = !stTable.hasFilters(); },
+         rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedStation ? "sel" : ""}"` });
+    $("stClear").addEventListener("click", () => stTable.clearFilters());
+    $("stTable").addEventListener("click", e => {
+      const tr = e.target.closest("tr[data-st]"); if (!tr) return;
+      pickedStation = pickedStation === tr.dataset.st ? null : tr.dataset.st;
+      const row = stations.find(s => s.id === pickedStation);
+      if (row) {
+        followId = null; hoverId = null; renderTable();
+        const layer = { truck: "truckStations", train: "trainStations", drone: "dronePorts" }[row.kind];
+        if (layer && !vmap.isOn(layer)) vmap.setLayers({ [layer]: true });
+        centerOnLoc(row.location, true);
+      }
+      stTable.render(stations);
+    });
+    $("stTable").addEventListener("mouseover", e => {
+      const tr = e.target.closest("tr[data-st]");
+      for (const row of $("stTable").querySelectorAll("tr.hl")) if (row !== tr) row.classList.remove("hl");
+      if (tr) tr.classList.add("hl");
+    });
+    $("stTable").addEventListener("mouseleave", () => {
+      for (const row of $("stTable").querySelectorAll("tr.hl")) row.classList.remove("hl");
+    });
+  }
+
   let banner, timer;
   function init() {
     root.innerHTML = `
-      <div class="vt-table mt-left">
-        <div class="map-head vt-head"><h2>Vehicles</h2><span class="hint" id="fCount"></span><button class="b" id="fClear">Clear filters</button></div>
-        <div class="table-wrap" id="tableWrap">
-          <table id="table">
-            <colgroup id="colgroup"></colgroup>
-            <thead>
-              <tr class="sort-row" id="sortRow"></tr>
-              <tr class="filter-row" id="filterRow"></tr>
-            </thead>
-            <tbody id="tbody"></tbody>
-          </table>
-        </div>
+      <div class="mt-left">
+        <div class="pgrid"><div class="pcol">
+          <div class="vt-table">
+            <div class="map-head vt-head"><h2>Vehicles</h2><span class="hint" id="fCount"></span><button class="b" id="fClear">Clear filters</button></div>
+            <div class="table-wrap" id="tableWrap">
+              <table id="table">
+                <colgroup id="colgroup"></colgroup>
+                <thead>
+                  <tr class="sort-row" id="sortRow"></tr>
+                  <tr class="filter-row" id="filterRow"></tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <section class="card st-card">
+            <div class="card-head"><h2>Stations</h2><span class="hint" id="stCount"></span><button class="b" id="stClear">Clear filters</button></div>
+            <div class="table-wrap dtw tall" id="stTable"></div>
+          </section>
+        </div></div>
       </div>
       <section class="card map-panel veh-map"><div id="vehMap"></div></section>`;
     banner = document.createElement("div"); banner.className = "banner"; root.before(banner);
     popover = document.createElement("div"); popover.className = "popover"; document.body.appendChild(popover);
     bindResizeEvents(); bindFilterEvents(); bindPopoverEvents(); bindRowEvents();
     initMap();
+    bindStationTable();
     $("fClear").addEventListener("click", () => { filters = freshFilters(); closePopover(); applyFilters(); });
     vmap.resize(); renderHead(); renderLayerButtons(); applyRowHeight();
   }
@@ -1160,13 +1246,15 @@ const Vehicles = (() => {
   return {
     show() {
       if (!vmap) init();
-      banner.hidden = false; poll();
+      banner.hidden = false; poll(); pollStations();
       if (!timer) timer = every(poll, POLL_MS);
+      if (!stTimer) stTimer = every(pollStations, 3000);
     },
     hide() {
       pendingSelection = null;
       if (banner) { banner.hidden = true; closePopover(); }
       stopPoll(timer); timer = null;
+      stopPoll(stTimer); stTimer = null;
     },
     select(id) { pendingSelection = String(id); },
     get truckStations() { return truckStations; },
