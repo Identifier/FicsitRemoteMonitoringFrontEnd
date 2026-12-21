@@ -1319,9 +1319,9 @@ const Vehicles = (() => {
         : `${fmtNum(r.power.powerConsumed, 1)} MW` },
   };
   const SGROUPS = [
-    { key: "drone", kind: "drone", title: "Drone Ports", icon: "Drone Port", name: "Port", cols: ["name", "status", "paired", "fuel", "inv", "power"] },
-    { key: "truck", kind: "truck", title: "Truck Stations", icon: "Truck Station", name: "Station", cols: ["name", "type", "status", "mode", "replace", "fuel", "inv", "power"] },
-    { key: "train", kind: "train", title: "Train Stations", icon: "Train Station", name: "Station", cols: ["name", "status", "platforms", "fuel", "inv", "power"] },
+    { key: "drone", kind: "drone", title: "Drone Ports", icon: "Drone Port", name: "Port", cols: ["name", "status", "paired", "fuel", "inv"] },
+    { key: "truck", kind: "truck", title: "Truck Stations", icon: "Truck Station", name: "Station", cols: ["name", "type", "status", "mode", "replace", "fuel", "inv"] },
+    { key: "train", kind: "train", title: "Train Stations", icon: "Train Station", name: "Station", cols: ["name", "status", "platforms", "inv"] },
   ];
   const sgroups = [];
   const stRows = g => stations.filter(r => r.kind === g.kind);
