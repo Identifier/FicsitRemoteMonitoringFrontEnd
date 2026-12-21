@@ -1186,23 +1186,20 @@ const Vehicles = (() => {
       if (!vmap.lgWants("vehicles", v.status)) continue;
       const m = motion.get(v.id); if (!m) continue;
       const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
-      ctx.globalAlpha = focus && !isF ? 0.35 : 1;
+      ctx.globalAlpha = focus && !isF ? 0.6 : 1;
+      const t = TYPES[v.type] || TYPES["Factory Cart"], rad = t.size * iconScale();
       // tracked vehicle: the same dashed ring the shared map draws round whatever it follows (js/map.js)
       if (v.id === followId) {
-        const t = TYPES[v.type] || TYPES["Factory Cart"];
         ctx.strokeStyle = STATUS_COLOR[v.status]; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
-        ctx.beginPath(); ctx.arc(p.x, p.y, (t.size + 4) * 1.9 + 6, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(p.x, p.y, rad * 1.9 + 6, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
       }
       // hovered / tracked: the shared map's static orange hover ring (no pulse)
-      if (isF) {
-        const t = TYPES[v.type] || TYPES["Factory Cart"];
-        drawHighlightRing(p, (isF ? t.size + 4 : t.size * iconScale()) * (t.shape === "train" ? 1.6 : 1.5));
-      }
+      if (isF) drawHighlightRing(p, rad);
       drawMarker(v, p, c.rot, isF);
       if (isF) {   // hovered: the same orange-bordered label the other maps put beside a highlighted point
         const cg = cargoText(v);
         const label = `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.speed ? ` ${v.speed.toFixed(0)} km/h` : ""}${v.nextStop ? " → " + v.nextStop : ""}${cg ? " · " + cg : ""}`;
-        drawHoverLabel(label, p.x + 20, p.y - 28);
+        drawHoverLabel(label, p.x + rad + 10, p.y - 10);
       }
       ctx.globalAlpha = 1;
     }
