@@ -1026,7 +1026,7 @@ const Vehicles = (() => {
   const iconScale = (mv = vmap) => Math.max(0.4, Math.min(1, Math.sqrt(mv.view.s / 0.8)));
 
   function drawMarker(v, p, rot, isF) {
-    const t = TYPES[v.type] || TYPES["Factory Cart"], size = isF ? t.size + 4 : t.size * iconScale();
+    const t = TYPES[v.type] || TYPES["Factory Cart"], size = t.size * iconScale() + (isF ? 1.5 : 0);
     ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(rot * Math.PI / 180);
     ctx.fillStyle = STATUS_COLOR[v.status]; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1041,7 +1041,7 @@ const Vehicles = (() => {
   function drawStation(mv, s, color, label, dim) {
     const ctx = mv.ctx, p = mv.toScreen(worldToImg(s.location.x, s.location.y)), r = mv.canvas.getBoundingClientRect();
     if (p.x < -50 || p.y < -50 || p.x > r.width + 50 || p.y > r.height + 50) return;
-    ctx.globalAlpha = dim ? 0.3 : 1;
+    ctx.globalAlpha = dim ? 0.6 : 1;
     const h = 5 * iconScale(mv);
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = h > 3 ? 2 : 1;
     ctx.beginPath(); ctx.rect(p.x - h, p.y - h, h * 2, h * 2); ctx.fill(); ctx.stroke();
@@ -1066,13 +1066,12 @@ const Vehicles = (() => {
   // (js/map.js "marked"): static orange ring + orange-bordered label. No pulsing circles anywhere.
   function drawStopHighlight(st, tag, isNext) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
-    const h = 5 * iconScale();
+    const h = 5 * iconScale(), r = h + 1.5;
     drawHighlightRing(p, h);
-    ctx.fillStyle = st.color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = h > 3 ? 2 : 1;
-    ctx.beginPath(); ctx.rect(p.x - h, p.y - h, h * 2, h * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = st.color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = r > 3 ? 2 : 1;
+    ctx.beginPath(); ctx.rect(p.x - r, p.y - r, r * 2, r * 2); ctx.fill(); ctx.stroke();
     const text = `${st.Name}${tag ? " · " + tag : ""}${isNext ? " → next" : ""}`;
-    // below-right of the station, so it never collides with the focused vehicle's label (drawn above-right)
-    drawHoverLabel(text, p.x + h + 10, p.y + 6);
+    drawHoverLabel(text, p.x + h + 10, p.y - 10);
   }
   const HOVER_COLOR = "#fa9549";   // the orange every map uses for the hovered / located point (js/map.js)
   // the shared map's hover ring: static orange circle, radius = marker radius + 6, 2 px stroke (js/map.js)
