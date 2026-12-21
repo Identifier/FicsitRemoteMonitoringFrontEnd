@@ -24,7 +24,7 @@
   h1 { margin: 0; font-size: 18px; letter-spacing: .02em; flex: 0 0 auto; }
   h1 span { color: var(--accent); }
   /* wrap as one block below the logo/tabs before the live clock is pushed down */
-  .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; font-variant-numeric: tabular-nums; }
   .stat b { font-size: 16px; margin-right: 4px; }
   .stat.fuse-cycle { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
   .stat.fuse-cycle:hover { background: var(--accent-dim); }
@@ -37,7 +37,7 @@
   button.b.update.ready { color: var(--ok); border-color: var(--ok); }
   button.b.update.bad { color: var(--bad); border-color: var(--bad); }
   button.b.update.busy, button.b.update.muted { color: var(--muted); border-color: var(--line); cursor: default; }
-  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
   .dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dot.bad { background: var(--bad); }
