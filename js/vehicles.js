@@ -363,8 +363,9 @@ const Vehicles = (() => {
   function applyWidths(g) {
     const cs = g.cols();
     const ws = cs.map(c => g.userWidths[c.key] || g.autoWidths[c.key] || 100);
-    const flexible = cs.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
+    const flexible = cs.map((c, i) => c.fitContent || COMPACT.has(c.key) ? -1 : i).filter(i => i >= 0);
     const available = g.wrap.clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
+    if (!flexible.length) flexible.push(...cs.map((c, i) => i).filter(i => !cs[i].fitContent));
     const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => cs[i].key === g.resizingKey));
     flexible.forEach((i, j) => { ws[i] = settled[j]; });
     g.colgroup.innerHTML = cs.map((c, i) => `<col data-col="${c.key}" style="width:${ws[i]}px">`).join("");
@@ -372,8 +373,12 @@ const Vehicles = (() => {
     g.table.classList.add("fixed");
   }
 
-  const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
-                      speed: 62, fuel: 108, fill: 88, auto: 50 };
+  // how narrow each column may get: text columns keep room for a whole item / station word ("Electromagnetic",
+  // "Supercomputer"), compact columns (Status, km/h, Fill, Auto) stay tight. If they still don't fit, the table
+  // scrolls sideways instead of breaking words.
+  const MIN_COL_W = { route: 120, next: 120, near: 120, cargo: 190, id: 130, type: 104, status: 84,
+                      speed: 58, fuel: 96, fill: 84, auto: 50 };
+  const COMPACT = new Set(["status", "speed", "fill", "auto", "fuel"]);   // don't grow these with spare width
   function layoutColumns(g) {
     if (!g.layoutPending || !groupRows(g).length || !g.wrap.clientWidth) return;
     g.layoutPending = false;
@@ -548,7 +553,7 @@ const Vehicles = (() => {
       if (a === "close") closePopover();
     });
     document.addEventListener("mousedown", e => { if (popKey && !popover.contains(e.target) && !e.target.closest(".f-multi")) closePopover(); });
-    $("tableWrap").addEventListener("scroll", closePopover);
+    root.querySelector(".mt-left").addEventListener("scroll", closePopover);
     addEventListener("resize", closePopover);
   }
 
@@ -583,9 +588,7 @@ const Vehicles = (() => {
     }
     $("vtEmpty").hidden = shown > 0 || !vehicles.length ? true : false;
     if (!vehicles.length) $("vtEmpty").hidden = false;
-    const vis = visible().length;
-    $("fCount").textContent = vgroups.some(groupActive) ? `${vis} of ${vehicles.length}` : `${vehicles.length}`;
-    $("fClear").disabled = !vgroups.some(groupActive);
+    for (const g of vgroups) g.root.querySelector(".vg-clear").disabled = !groupActive(g);
     applyRowHeight();
   }
   // ---- row height (fixed, resizable, remembered; shared by all vehicle tables) ----------------
@@ -672,8 +675,8 @@ const Vehicles = (() => {
     const host = $("vtGroups");
     for (const def of VGROUPS) {
       const el = document.createElement("div");
-      el.className = "vt-group"; el.dataset.vg = def.key; el.hidden = true;
-      el.innerHTML = `<div class="vt-subhead"><h3>${def.icon}${esc(def.title)}</h3><span class="hint vg-count"></span></div>
+      el.className = "card vt-group"; el.dataset.vg = def.key; el.hidden = true;
+      el.innerHTML = `<div class="card-head vt-subhead"><h2>${def.icon}${esc(def.title)}</h2><span class="hint vg-count"></span><button class="b vg-clear" type="button">Clear filters</button></div>
         <div class="table-wrap"><table class="vt-tbl"><colgroup></colgroup><thead><tr class="sort-row"></tr><tr class="filter-row"></tr></thead><tbody class="vt-body"></tbody></table></div>`;
       host.appendChild(el);
       const g = { ...def, root: el, wrap: el.querySelector(".table-wrap"), table: el.querySelector("table"), colgroup: el.querySelector("colgroup"),
@@ -682,6 +685,7 @@ const Vehicles = (() => {
         autoWidths: {}, headSig: "", layoutPending: true, resizingKey: null, justResized: false };
       g.cols = () => def.cols.map(k => COLS.find(c => c.key === k)).filter(c => !c.optional || c.optional());
       vgroups.push(g);
+      el.querySelector(".vg-clear").addEventListener("click", () => { g.filters = freshFilters(); closePopover(); applyFilters(); });
       bindResizeEvents(g); bindFilterEvents(g); bindRowEvents(g);
     }
   }
@@ -912,7 +916,7 @@ const Vehicles = (() => {
   const toScreen = p => vmap.toScreen(p);
 
   // the map only repaints continuously while something on it moves: a vehicle gliding to its latest position, or the
-  // pulsing rings round a focused vehicle and its stops
+  // repaint continuously while a vehicle glides or is hovered / tracked
   function mapMoving() {
     if (hoverId || followId || stHoverStation || pickedStation) return true;
     const now = performance.now();
@@ -1058,26 +1062,24 @@ const Vehicles = (() => {
     placedLabels.push(b); return true;
   }
 
-  // a focused vehicle's stops: pulsing rings + always-on labels (stop number or Home/Paired, "→ next")
-  const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
-  // ring: a pulsing circle, only for the stops of a vehicle being tracked (clicked row / vehicle tracking mode).
-  // Hovering never draws a circle: the stop just gets the orange outline + label the other maps use for a highlight.
-  function drawStopHighlight(st, color, tag, isNext, now, ring = false) {
+  // a focused vehicle's stops / a hovered station: highlighted exactly like a hovered point on the other maps
+  // (js/map.js "marked"): static orange ring + orange-bordered label. No pulsing circles anywhere.
+  function drawStopHighlight(st, tag, isNext) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
-    if (ring) {
-      const pulse = (now % 1400) / 1400;
-      ctx.strokeStyle = hexA(color, 0.9 * (1 - pulse)); ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 12 + pulse * 20, 0, Math.PI * 2); ctx.stroke();
-    }
-    ctx.strokeStyle = ring ? color : HOVER_COLOR; ctx.lineWidth = isNext || !ring ? 2.5 : 2;
-    ctx.beginPath(); ctx.rect(p.x - 10, p.y - 10, 20, 20); ctx.stroke();
-    ctx.fillStyle = color; ctx.strokeStyle = "#0d1013";
-    ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
-    const text = `${st.Name} · ${tag}${isNext ? " → next" : ""}`;
+    const h = 5 * iconScale();
+    drawHighlightRing(p, h);
+    ctx.fillStyle = st.color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = h > 3 ? 2 : 1;
+    ctx.beginPath(); ctx.rect(p.x - h, p.y - h, h * 2, h * 2); ctx.fill(); ctx.stroke();
+    const text = `${st.Name}${tag ? " · " + tag : ""}${isNext ? " → next" : ""}`;
     // below-right of the station, so it never collides with the focused vehicle's label (drawn above-right)
-    drawHoverLabel(text, p.x + 14, p.y + 6, ring ? color : HOVER_COLOR);
+    drawHoverLabel(text, p.x + h + 10, p.y + 6);
   }
   const HOVER_COLOR = "#fa9549";   // the orange every map uses for the hovered / located point (js/map.js)
+  // the shared map's hover ring: static orange circle, radius = marker radius + 6, 2 px stroke (js/map.js)
+  function drawHighlightRing(p, rad) {
+    ctx.strokeStyle = HOVER_COLOR; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad + 6, 0, Math.PI * 2); ctx.stroke();
+  }
   // label box like the shared map's highlight label: dark box, coloured border, white text. (x, y) = top-left
   function drawHoverLabel(text, x, y, color = HOVER_COLOR) {
     ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
@@ -1158,8 +1160,8 @@ const Vehicles = (() => {
       : { stops: focusStops, drone: !!focusDrone, link: l => focusPorts && focusPorts.size === 2 && l.names.every(n => focusPorts.has(n)) });
     if (focusSt) {
       const color = STATION_COLOR[focusSt.kind] || STATION_COLOR.truck;
-      if (focusSt.location) drawStopHighlight({ location: focusSt.location, Name: focusSt.name }, color, focusSt.type, false, now);
-      if (stPeer?.location) drawStopHighlight(stPeer, STATION_COLOR.drone, "paired", false, now);
+      if (focusSt.location) drawStopHighlight({ location: focusSt.location, Name: focusSt.name, color }, focusSt.type, false);
+      if (stPeer?.location) drawStopHighlight({ ...stPeer, color: STATION_COLOR.drone }, "paired", false);
     }
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
@@ -1175,7 +1177,7 @@ const Vehicles = (() => {
       focusV.route.forEach((w, i) => {
         const st = list.find(s => s.Name === w.name); if (!st) return;
         const tag = focusDrone ? (i === 0 ? "Home" : "Paired") : `Stop ${i + 1}/${n}`;
-        drawStopHighlight(st, color, tag, w.name === focusV.nextStop, now, !!followId && focusV.id === followId);
+        drawStopHighlight({ ...st, color }, tag, w.name === focusV.nextStop);
       });
     }
 
@@ -1186,13 +1188,16 @@ const Vehicles = (() => {
       const m = motion.get(v.id); if (!m) continue;
       const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
       ctx.globalAlpha = focus && !isF ? 0.35 : 1;
-      // circles only in vehicle tracking mode (the vehicle whose row / marker was clicked to follow it)
+      // tracked vehicle: the same dashed ring the shared map draws round whatever it follows (js/map.js)
       if (v.id === followId) {
-        const pulse = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - pulse})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 14 + pulse * 22, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = "#fa9549";
-        ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke();
+        const t = TYPES[v.type] || TYPES["Factory Cart"];
+        ctx.strokeStyle = STATUS_COLOR[v.status]; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(p.x, p.y, (t.size + 4) * 1.9 + 6, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      }
+      // hovered / tracked: the shared map's static orange hover ring (no pulse)
+      if (isF) {
+        const t = TYPES[v.type] || TYPES["Factory Cart"];
+        drawHighlightRing(p, (isF ? t.size + 4 : t.size * iconScale()) * (t.shape === "train" ? 1.6 : 1.5));
       }
       drawMarker(v, p, c.rot, isF);
       if (isF) {   // hovered: the same orange-bordered label the other maps put beside a highlighted point
@@ -1282,31 +1287,31 @@ const Vehicles = (() => {
   };
 
   const ST_COLS = {
-    name: label => ({ key: "name", label, minW: 140, val: r => r.name || r.id,
+    name: label => ({ key: "name", label, minW: 150, val: r => r.name || r.id,
       filter: { text: r => `${r.name} ${r.id} ${shortId(r.id)}`, placeholder: "#id or name" },
       cell: r => `<span class="vname">${esc(r.name || r.type)}</span><span class="sub muted">${esc(shortId(r.id))}</span>` }),
     type: { key: "type", label: "Type", minW: 130, val: r => r.type,
       filter: { value: r => r.type, noun: "types", label: v => stTypeIcon(v) + esc(v) },
       cell: r => `<span class="type">${stTypeIcon(r.type)}${esc(r.type)}</span>` },
-    status: { key: "status", label: "Status", minW: 100, val: r => r.status || "",
+    status: { key: "status", label: "Status", minW: 84, fitContent: true, val: r => r.status || "",
       filter: { value: r => r.status || "Unknown", noun: "statuses", label: v => `<span class="pill ${stationPillClass({ kind: "", status: v })}">${esc(v)}</span>` },
       cell: stationStatusCell },
-    paired: { key: "paired", label: "Paired", minW: 120, title: "Paired drone port · click a name to select it", val: r => r.paired || "",
+    paired: { key: "paired", label: "Paired", minW: 150, title: "Paired drone port · click a name to select it", val: r => r.paired || "",
       filter: { value: r => r.paired || "Not paired", noun: "ports" }, cell: pairedCell },
-    mode: { key: "mode", label: "Mode", minW: 90, title: "Load / Unload setting", val: r => r.mode || "",
+    mode: { key: "mode", label: "Mode", minW: 64, fitContent: true, title: "Load / Unload setting", val: r => r.mode || "",
       filter: { value: r => r.mode || "—", noun: "modes" }, cell: truckModeCell },
-    replace: { key: "replace", label: "Replace fuel", minW: 90, title: "Replace differing fuel in the docked vehicle (FRM issue #343)",
+    replace: { key: "replace", label: "Replace fuel", minW: 80, fitContent: true, title: "Replace differing fuel in the docked vehicle (FRM issue #343)",
       val: r => r.replaceFuel == null ? "" : r.replaceFuel ? "Yes" : "No",
       filter: { value: r => r.replaceFuel == null ? "—" : r.replaceFuel ? "Yes" : "No", noun: "" }, cell: replaceFuelCell },
     platforms: { key: "platforms", label: "Platforms", minW: 120, title: "Freight platforms set to Loading / Unloading", val: r => r.mode || "",
       filter: { value: r => [...new Set((r.platforms || []).map(p => p.mode).filter(m => m && m !== "Empty Platform"))], noun: "modes" }, cell: trainModeCell },
-    fuel: { key: "fuel", label: "Fuel", minW: 120, val: r => fuelFilter(r),
+    fuel: { key: "fuel", label: "Fuel", minW: 110, val: r => fuelFilter(r),
       filter: { value: fuelFilter, noun: "fuels", label: v => v === "Empty" || v === "Electric" ? v : icon(v, "icon sm") + esc(v) },
       cell: fuelCell },
-    inv: { key: "inv", label: "Inventory", minW: 140, val: r => (r.inventory || []).map(i => i.name).join(" "),
+    inv: { key: "inv", label: "Inventory", minW: 200, val: r => (r.inventory || []).map(i => i.name).join(" "),
       filter: { value: r => (r.inventory || []).map(i => i.name), noun: "items", label: v => icon(v, "icon sm") + esc(v) },
       cell: r => itemBits(r.inventory, `<span class="muted">empty</span>`) },
-    power: { key: "power", label: "Power", minW: 90, num: true, val: r => r.power ? r.power.powerConsumed : -1,
+    power: { key: "power", label: "Power", minW: 70, num: true, fitContent: true, val: r => r.power ? r.power.powerConsumed : -1,
       filter: { value: r => !r.power || r.power.circuitId < 0 ? "No power" : r.power.fuseTriggered ? "Fuse tripped" : "Powered", noun: "",
         all: () => ["Powered", "No power", "Fuse tripped"].map(v => ({ value: v })) },
       cell: r => !r.power ? dash : r.power.fuseTriggered ? `<span class="bad-text">fuse</span>`
@@ -1322,13 +1327,10 @@ const Vehicles = (() => {
   const stRows = g => stations.filter(r => r.kind === g.kind);
 
   function updateStationCount() {
-    const n = sgroups.reduce((a, g) => a + (g.table ? g.table.filtered.length : 0), 0), all = stations.length;
-    const filtered = sgroups.some(g => g.table && g.table.hasFilters());
-    $("stCount").textContent = filtered ? `${n} of ${all}` : `${all}`;
-    $("stClear").disabled = !filtered;
     for (const g of sgroups) {
       const rows = stRows(g), vis = g.table ? g.table.filtered.length : rows.length;
       g.count.textContent = g.table && g.table.hasFilters() ? `${vis} of ${rows.length}` : `${rows.length}`;
+      g.root.querySelector(".sg-clear").disabled = !(g.table && g.table.hasFilters());
     }
   }
   function renderStationTables() {
@@ -1356,7 +1358,6 @@ const Vehicles = (() => {
       renderStations(j);
     } catch (e) {
       if (!stations.length) {
-        $("stCount").textContent = "";
         $("stEmpty").hidden = false; $("stEmpty").textContent = e.message || "Stations unavailable.";
       }
     }
@@ -1381,8 +1382,8 @@ const Vehicles = (() => {
     const host = $("stGroups");
     for (const def of SGROUPS) {
       const el = document.createElement("div");
-      el.className = "vt-group st-group"; el.dataset.sg = def.key; el.hidden = true;
-      el.innerHTML = `<div class="vt-subhead"><h3>${icon(def.icon, "icon sm")}${esc(def.title)}</h3><span class="hint sg-count"></span></div>
+      el.className = "card vt-group st-group"; el.dataset.sg = def.key; el.hidden = true;
+      el.innerHTML = `<div class="card-head vt-subhead"><h2>${icon(def.icon, "icon sm")}${esc(def.title)}</h2><span class="hint sg-count"></span><button class="b sg-clear" type="button">Clear filters</button></div>
         <div class="table-wrap dtw"></div>`;
       host.appendChild(el);
       const cols = def.cols.map(k => k === "name" ? ST_COLS.name(def.name) : ST_COLS[k]);
@@ -1391,6 +1392,7 @@ const Vehicles = (() => {
         onFilter: updateStationCount,
         rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedStation ? "sel" : ""}"` });
       sgroups.push(g);
+      el.querySelector(".sg-clear").addEventListener("click", () => g.table.clearFilters());
       el.addEventListener("click", e => {
         const pair = e.target.closest("[data-pair]");
         if (pair) { e.stopPropagation(); pickStation(pair.dataset.pair, false); return; }
@@ -1408,29 +1410,16 @@ const Vehicles = (() => {
         stHoverStation = null;
       });
     }
-    $("stClear").addEventListener("click", () => { for (const g of sgroups) g.table.clearFilters(); });
   }
 
   let banner, timer;
   function init() {
     root.innerHTML = `
-      <div class="mt-left">
-        <div class="vt-stack">
-          <section class="card vt-table">
-            <div class="map-head vt-head"><h2>Vehicles</h2><span class="hint" id="fCount"></span><button class="b" id="fClear">Clear filters</button></div>
-            <div class="vt-groups" id="tableWrap">
-              <div class="vt-groups-list" id="vtGroups"></div>
-              <p class="muted vt-empty" id="vtEmpty" hidden>No vehicles found.</p>
-            </div>
-          </section>
-          <section class="card st-card">
-            <div class="card-head"><h2>Stations</h2><span class="hint" id="stCount"></span><button class="b" id="stClear">Clear filters</button></div>
-            <div class="vt-groups" id="stGroupsWrap">
-              <div class="vt-groups-list" id="stGroups"></div>
-              <p class="muted vt-empty" id="stEmpty" hidden>No stations found.</p>
-            </div>
-          </section>
-        </div>
+      <div class="mt-left vt-left">
+        <div class="vt-cards" id="vtGroups"></div>
+        <p class="muted vt-empty card" id="vtEmpty" hidden>No vehicles found.</p>
+        <div class="vt-cards" id="stGroups"></div>
+        <p class="muted vt-empty card" id="stEmpty" hidden>No stations found.</p>
       </div>
       <section class="card map-panel veh-map"><div id="vehMap"></div></section>`;
     banner = document.createElement("div"); banner.className = "banner"; root.before(banner);
@@ -1438,7 +1427,6 @@ const Vehicles = (() => {
     buildVehicleGroups(); bindPopoverEvents();
     initMap();
     bindStationTables();
-    $("fClear").addEventListener("click", () => { for (const g of vgroups) g.filters = freshFilters(); closePopover(); applyFilters(); });
     vmap.resize(); renderVehicleTables(); renderLayerButtons(); applyRowHeight();
   }
   // Transport data is also used by the Overview, Power, and other maps before this tab is opened.

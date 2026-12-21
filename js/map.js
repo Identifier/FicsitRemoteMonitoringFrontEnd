@@ -1366,7 +1366,7 @@ class MapView {
     if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
     this.playerButton();
   }
-  // fly to a point and pulse it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
+  // fly to a point and highlight it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
   locate(id, follow) {
     const p = this.find(id); if (!p) return;
     const l = this.layers.find(x => x.key === p.layer); if (!l.on) { l.on = true; this.renderButtons(); }
@@ -1505,12 +1505,6 @@ class MapView {
       this.mark(p, s, l, rad, 1);
     }
     for (const [p, s, l, rad] of marked) {   // highlighted on top, with a ring + label
-      const now = performance.now();
-      if (this.focus && p.id === this.focus.id) {
-        const t = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - t})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(s.x, s.y, 10 + t * 24, 0, Math.PI * 2); ctx.stroke();
-      }
       ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad + 6, 0, Math.PI * 2); ctx.stroke();
       this.mark(p, s, l, rad + 1.5, 1);

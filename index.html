@@ -173,21 +173,29 @@
   .with-icon.recipe .icon { flex: none; }
 
 
-  /* Vehicles tab: one table per category (Drones / Land vehicles / Trains, Drone Ports / Truck Stations / Train Stations) */
-  #tab-vehicles .vt-groups { display: flex; flex-direction: column; min-height: 0; }
-  #tab-vehicles .vt-groups-list { display: flex; flex-direction: column; gap: 12px; }
+  /* Vehicles tab: each category table (Drones / Land vehicles / Trains, Drone Ports / Truck Stations / Train Stations)
+     is its own top-level card in the left column; the left column scrolls as a whole, the tables don't scroll inside. */
+  #tab-vehicles .vt-cards { display: contents; }
   #tab-vehicles .vt-group { display: flex; flex-direction: column; min-width: 0; }
   #tab-vehicles .vt-group[hidden] { display: none; }
-  .vt-subhead { display: flex; align-items: baseline; gap: 8px; margin: 0 0 5px; }
-  .vt-subhead h3 { margin: 0; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
-  .vt-subhead h3 .vimg { width: 22px; height: 22px; margin: -3px 0; }
-  .vt-subhead h3 .icon { width: 20px; height: 20px; }
+  #tab-vehicles .vt-group > .table-wrap { max-height: none; overflow-x: auto; overflow-y: hidden; }   /* sideways only, if the columns can't fit */
+  .vt-subhead { display: flex; align-items: baseline; gap: 8px; }
+  .vt-subhead h2 { margin: 0; font-size: 15px; display: inline-flex; align-items: center; gap: 6px; }
+  .vt-subhead h2 .vimg { width: 24px; height: 24px; margin: -4px 0; }
+  .vt-subhead h2 .icon { width: 22px; height: 22px; }
   .vt-subhead .hint { color: var(--muted); font-size: 12px; }
-  .vt-empty { margin: 6px 2px; }
+  .vt-subhead .b { margin-left: auto; }
+  .card.has-xp > .vt-subhead { padding-right: 34px; }
+  .vt-empty { margin: 0; padding: 10px 12px; }
   .st-pair { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 2px; }
   .st-pair:hover { text-decoration-style: solid; }
   .st-modes { display: inline-flex; flex-wrap: wrap; gap: 4px; }
   #tab-vehicles .st-group td .type .icon { width: 20px; height: 20px; }
+  /* item names never break mid-word: wrap between words (or after the icon), else scroll the table sideways */
+  #tab-vehicles td .cell, #tab-vehicles td { overflow-wrap: normal; word-break: normal; }
+  /* each item (icon + name + count) stays together: wraps to the next line between items, never inside a word or name */
+  #tab-vehicles td.cargo .with-icon, #tab-vehicles .st-group td .with-icon { white-space: normal; overflow-wrap: normal; word-break: normal; }
+  #tab-vehicles td.cargo .cell, #tab-vehicles .st-group td .cell { white-space: normal; -webkit-line-clamp: unset; display: block; }
   .vt-table { min-width: 0; }
   .map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 16px 0 8px; }
   .vt-table > .map-head { margin-top: 0; }
@@ -403,20 +411,11 @@
     #tab-production .detail-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     #tab-production .detail-lists { grid-template-columns: 1fr; }
     #tab-power .pgrid { grid-template-columns: minmax(0, 1fr); }
-    /* Vehicles + Stations stacked in the left column, with a draggable gap between them (js/resize.js) */
-    #tab-vehicles .vt-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-    #tab-vehicles .vt-stack > .card { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 10px 12px; overflow: hidden; }
-    #tab-vehicles .vt-stack > .vt-table { flex-grow: 1.15; }
-    #tab-vehicles .vt-stack .table-wrap { flex: 1; min-height: 0; max-height: none; }
-    /* desktop: the category tables share the panel's height and scroll individually (headers stay put) */
-    #tab-vehicles .vt-stack .vt-groups { flex: 1; overflow: hidden; }
-    #tab-vehicles .vt-stack .vt-groups-list { flex: 1; min-height: 0; }
-    /* each category keeps room for its header + ~2 rows; if the panel is too short the list scrolls */
-    #tab-vehicles .vt-stack .vt-groups-list { overflow-y: auto; }
-    #tab-vehicles .vt-stack .vt-group { flex: 1 1 0; min-height: 270px; }
-    #tab-vehicles .vt-stack .st-group { min-height: 230px; }
-    #tab-vehicles .vt-stack .vt-group > .table-wrap { flex: 1; min-height: 0; }
-    #tab-vehicles .st-card td { white-space: normal; line-height: 1.35; }
+    /* Vehicles tab: the left column itself scrolls through the table cards; the map stays put beside it */
+    #tab-vehicles > .mt-left { overflow-y: auto; overflow-x: hidden; gap: 12px; padding-right: 2px; }
+    #tab-vehicles > .mt-left > * { flex: none; }
+    #tab-vehicles .vt-group { margin: 0; padding: 10px 12px; }
+    #tab-vehicles .st-group td { white-space: normal; line-height: 1.35; }
     #tab-power .w-chart { flex: 1.35; } #tab-power .w-gens { flex: 1.4; }
     #tab-power .w-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
     #tab-power .w-row > .card { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 10px 12px; }
@@ -472,17 +471,11 @@
   .xp-btn:hover { color: var(--accent); border-color: var(--accent); opacity: 1; }
   .card.has-xp > .card-head { padding-right: 34px; }
   .card.has-xp > .mapview .mv-head { padding-right: 34px; }
-  /* narrow windows: the two tables and the map stack in normal flow and the page scrolls. The panels keep their
-     content height here (no flex-basis 0), so the map never ends up on top of them. */
-  #tab-vehicles .vt-stack { display: flex; flex-direction: column; gap: 12px; }
-  #tab-vehicles .vt-stack > .card { margin: 0; padding: 10px 12px; }
-  #tab-vehicles .vt-table > .vt-head { margin-bottom: 8px; }
+  /* narrow windows: the table cards and the map stack in normal flow and the page scrolls */
+  #tab-vehicles .vt-left { display: flex; flex-direction: column; gap: 12px; }
+  #tab-vehicles .vt-group { margin: 0; padding: 10px 12px; }
   @media (max-width: 1199px) {
-    #tab-vehicles .vt-stack > .card { flex: none !important; height: auto !important; }   /* ignore sizes dragged on desktop */
-    #tab-vehicles .vt-stack { margin-bottom: 14px; }   /* same gap as between cards, before the map below */
-    /* narrow: tables take their content height (capped) and the page scrolls */
-    #tab-vehicles .vt-groups-list { gap: 14px; }
-    #tab-vehicles .vt-group > .table-wrap { max-height: 60vh; }
+    #tab-vehicles .vt-left { margin-bottom: 14px; }   /* same gap as between cards, before the map below */
   }
   .vt-table > .xp-btn { top: 12px; right: 0; }   /* beside the table's title, like the cards */
   .card.vt-table > .xp-btn { top: 8px; right: 8px; }
