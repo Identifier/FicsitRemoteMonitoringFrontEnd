@@ -44,22 +44,9 @@ const Vehicles = (() => {
   const MULTI_KEYS = ["type", "status", "fuel", "next", "route", "near", "cargo"];
   const DEFAULT_FILTERS = { id: "", type: [], status: [], speed: "", fuel: [], next: [], route: [], routeMode: "any", cargo: [], cargoMode: "any", fill: "", near: [], auto: "" };
   const freshFilters = () => ({ ...DEFAULT_FILTERS, ...Object.fromEntries(MULTI_KEYS.map(k => [k, []])) });
-  let filters = loadFilters();
+
 
   const idNum = v => +String(v.id).replace(/^.*_/, "") || 0;
-
-  function loadFilters() {
-    try {
-      const f = { ...freshFilters(), ...JSON.parse(localStorage.getItem("vt.filters2") || "{}") };
-      const legacyCargo = { loaded: "__loaded", empty: "__empty" };   // older saves stored single values
-      if (typeof f.cargo === "string") f.cargo = f.cargo ? [legacyCargo[f.cargo] || f.cargo.replace(/^item:/, "")] : [];
-      if (f.speed === "unknown") f.speed = "";
-      for (const k of MULTI_KEYS) if (!Array.isArray(f[k])) f[k] = f[k] && typeof f[k] === "string" && k !== "route" ? [f[k]] : [];
-      f.fuel = f.fuel.filter(x => !["__electric", "__no_fuel", "__unknown"].includes(x));
-      return f;
-    } catch { return freshFilters(); }
-  }
-  function saveFilters() { try { localStorage.setItem("vt.filters2", JSON.stringify(filters)); } catch {} }
 
   // ---- normalization ----------------------------------------------------------
   // FRM rotation: 0..360, 0 = north (= Unreal yaw + 90). Canvas angle: 0 = +X (east), clockwise.
@@ -233,7 +220,7 @@ const Vehicles = (() => {
   }
   const fuelFilterValue = v => fuelDetails(v).name || "";
   function fuelOptions() {
-    const names = uniq([...vehicles.map(fuelFilterValue), ...filters.fuel]);
+    const names = uniq([...vehicles.map(fuelFilterValue), ...vgroups.flatMap(g => g.filters.fuel)]);
     return names.map(n => ({ value: n, label: icon(n, "icon sm") + esc(n) }));
   }
 
@@ -293,151 +280,174 @@ const Vehicles = (() => {
   ];
   const cols = () => COLS.filter(c => !c.optional || c.optional());
 
+  // ---- one table per vehicle category ---------------------------------------------------
+  // Drones, Land vehicles (trucks, tractors, explorers, carts, cyber wagons…) and Trains each get their own table,
+  // with their own sort, filters and column widths. Columns that say nothing for a category are left out:
+  // Type only where types are mixed (Land), Nearest only for Land (see LAND note below).
+  const VGROUPS = [
+    { key: "drone", title: "Drones", icon: typeImg("Drone"), has: v => v.type === "Drone",
+      cols: ["id", "status", "speed", "fuel", "next", "route", "cargo", "fill", "auto"], sort: "id" },
+    // LAND / Nearest: manually driven vehicles (Explorers, carts, parked trucks) have no route or next stop, so the
+    // nearest station and its distance is the only "where is it" hint they get; autopilot trucks keep it as a
+    // "which station am I closest to" check. Drones and trains always have Home / Paired / timetable stops.
+    { key: "land", title: "Land vehicles", icon: typeImg("Truck"), has: v => v.type !== "Drone" && v.type !== "Train",
+      cols: ["id", "type", "status", "speed", "fuel", "next", "route", "cargo", "fill", "near", "auto"], sort: "type" },
+    { key: "train", title: "Trains", icon: typeImg("Train"), has: v => v.type === "Train",
+      cols: ["id", "status", "speed", "fuel", "next", "route", "cargo", "fill", "auto"], sort: "id" },
+  ];
+  const vgroups = [];   // filled in init(): { …VGROUPS entry, root, wrap, table, sortRow, filterRow, colgroup, tbody, filters, sort, … }
+  const loadJSON = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
+  const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  function loadGroupFilters(key) {
+    const saved = loadJSON("vt.filters." + key, null) ?? (key === "land" ? loadJSON("vt.filters2", null) : null);
+    try {
+      const f = { ...freshFilters(), ...(saved || {}) };
+      const legacyCargo = { loaded: "__loaded", empty: "__empty" };
+      if (typeof f.cargo === "string") f.cargo = f.cargo ? [legacyCargo[f.cargo] || f.cargo.replace(/^item:/, "")] : [];
+      if (f.speed === "unknown") f.speed = "";
+      for (const k of MULTI_KEYS) if (!Array.isArray(f[k])) f[k] = f[k] && typeof f[k] === "string" && k !== "route" ? [f[k]] : [];
+      f.fuel = f.fuel.filter(x => !["__electric", "__no_fuel", "__unknown"].includes(x));
+      return f;
+    } catch { return freshFilters(); }
+  }
+  const saveFilters = g => saveJSON("vt.filters." + g.key, g.filters);
+  const groupOf = el => { const box = el && el.closest(".vt-group[data-vg]"); return box ? vgroups.find(g => g.key === box.dataset.vg) : null; };
+  const rowEl = id => root.querySelector(`.vt-body tr[data-id="${CSS.escape(String(id))}"]`);
+
   // ---- filtering ------------------------------------------------------------------
-  const isActive = c => { const f = filters[c.key]; return Array.isArray(f) ? f.length > 0 : !!f; };
-  function matchesFilter(v, c) {
-    const q = filters[c.key];
+  const isActive = (g, c) => { const f = g.filters[c.key]; return Array.isArray(f) ? f.length > 0 : !!f; };
+  function matchesFilter(g, v, c) {
+    const q = g.filters[c.key];
     if (c.filter.kind !== "multi") return c.filter.test(v, q);
     const vals = c.filter.getMany ? c.filter.getMany(v) : [c.filter.get(v)];
-    const all = c.filter.modes && filters[c.key + "Mode"] === "all";
+    const all = c.filter.modes && g.filters[c.key + "Mode"] === "all";
     return all ? q.every(x => vals.includes(x)) : q.some(x => vals.includes(x));
   }
-  function passes(v, ignoreKey) {
-    for (const c of cols()) {
-      if (!c.filter || c.key === ignoreKey || !isActive(c)) continue;
-      if (!matchesFilter(v, c)) return false;
+  function passes(g, v, ignoreKey) {
+    for (const c of g.cols()) {
+      if (!c.filter || c.key === ignoreKey || !isActive(g, c)) continue;
+      if (!matchesFilter(g, v, c)) return false;
     }
     return true;
   }
-  const visible = () => vehicles.filter(v => passes(v));
-  const anyActive = () => COLS.some(c => c.filter && isActive(c));
+  const groupRows = g => vehicles.filter(g.has);
+  const groupVisible = g => groupRows(g).filter(v => passes(g, v));
+  const visible = () => vgroups.length ? vgroups.flatMap(groupVisible) : vehicles;
+  const groupActive = g => g.cols().some(c => c.filter && isActive(g, c));
 
   // ---- header: sort row + filter row ---------------------------------------------------
-  let headSig = "";
-  function renderHead() {
-    const cs = cols(), sig = cs.map(c => c.key).join();
-    if (sig !== headSig) {   // (re)build both rows only when the column set changes, so inputs keep focus
-      headSig = sig;
-      $("sortRow").innerHTML = cs.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}"></th>`).join("");
-      $("filterRow").innerHTML = cs.map(c => {
+  function renderHead(g) {
+    const cs = g.cols(), sig = cs.map(c => c.key).join();
+    if (sig !== g.headSig) {   // (re)build both rows only when the column set changes, so inputs keep focus
+      g.headSig = sig;
+      g.sortRow.innerHTML = cs.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}"></th>`).join("");
+      g.filterRow.innerHTML = cs.map(c => {
         if (!c.filter) return `<th></th>`;
         if (c.filter.kind === "text") return `<th data-f="${c.key}"><input class="f-input" type="search" data-f="${c.key}" placeholder="${esc(c.filter.placeholder)}"></th>`;
         if (c.filter.kind === "select") return `<th data-f="${c.key}"><select class="f-select" data-f="${c.key}"></select></th>`;
         return `<th data-f="${c.key}"><button class="f-multi" data-f="${c.key}"></button></th>`;
       }).join("");
-
-      layoutPending = true;
+      g.layoutPending = true;
     }
-    for (const th of $("sortRow").children) {
+    for (const th of g.sortRow.children) {
       const c = COLS.find(x => x.key === th.dataset.key);
-      th.classList.toggle("sorted", sort.key === c.key);
+      th.classList.toggle("sorted", g.sort.key === c.key);
       th.title = c.title || "";
-      th.innerHTML = `${c.label}${sort.key === c.key ? `<span class="arrow">${sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span>`;
+      th.innerHTML = `${c.label}${g.sort.key === c.key ? `<span class="arrow">${g.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span>`;
     }
-    renderFilterControls();
+    renderFilterControls(g);
   }
 
-  // ---- column widths (resizable, remembered) -----------------------------------------
-  let userWidths = (() => { try { return JSON.parse(localStorage.getItem("vt.widths") || "{}"); } catch { return {}; } })();
-  const autoWidths = {};      // measured defaults for columns the user hasn't sized
-  let layoutPending = true, justResized = false;
+  // ---- column widths (resizable, remembered per table) ------------------------------------
   const MAX_AUTO_W = 320, MIN_W = 48;
-
-  let resizingKey = null;   // column whose edge is being dragged (spare width goes elsewhere meanwhile)
-  function applyWidths() {
-    const cs = cols();
-    const ws = cs.map(c => userWidths[c.key] || autoWidths[c.key] || 100);
+  function applyWidths(g) {
+    const cs = g.cols();
+    const ws = cs.map(c => g.userWidths[c.key] || g.autoWidths[c.key] || 100);
     const flexible = cs.map((c, i) => c.fitContent ? -1 : i).filter(i => i >= 0);
-    const available = $("tableWrap").clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
-    const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => cs[i].key === resizingKey));
+    const available = g.wrap.clientWidth - 2 - ws.reduce((sum, w, i) => sum + (flexible.includes(i) ? 0 : w), 0);
+    const settled = settleWidths(flexible.map(i => ws[i]), available, flexible.findIndex(i => cs[i].key === g.resizingKey));
     flexible.forEach((i, j) => { ws[i] = settled[j]; });
-    $("colgroup").innerHTML = cs.map((c, i) => `<col data-col="${c.key}" style="width:${ws[i]}px">`).join("");
-    $("table").style.width = ws.reduce((a, b) => a + b, 0) + "px";
-    $("table").classList.add("fixed");
+    g.colgroup.innerHTML = cs.map((c, i) => `<col data-col="${c.key}" style="width:${ws[i]}px">`).join("");
+    g.table.style.width = ws.reduce((a, b) => a + b, 0) + "px";
+    g.table.classList.add("fixed");
   }
 
-  // measure natural (unwrapped) widths once real rows exist, cap them, then shrink the text columns
-  // so the table fits the panel; finally lock to fixed layout
-  // how far each column may shrink when fitting the panel (text columns wrap, so they give up most)
-  // (sized so content never clips: "Factory Cart" + image, "100%" + bar, "1 loco+2 cars")
   const MIN_COL_W = { route: 74, next: 74, near: 74, cargo: 70, id: 110, type: 104, status: 88,
                       speed: 62, fuel: 108, fill: 88, auto: 50 };
-  function layoutColumns() {
-    if (!layoutPending || !vehicles.length) return;
-    layoutPending = false;
-    const t = $("table");
-    t.classList.remove("fixed"); t.classList.add("measuring"); t.style.width = "auto"; $("colgroup").innerHTML = "";
-    for (const th of $("sortRow").children)
-      autoWidths[th.dataset.key] = Math.min(MAX_AUTO_W, Math.max(MIN_W, MIN_COL_W[th.dataset.key] || 0, th.offsetWidth));
+  function layoutColumns(g) {
+    if (!g.layoutPending || !groupRows(g).length || !g.wrap.clientWidth) return;
+    g.layoutPending = false;
+    const t = g.table;
+    t.classList.remove("fixed"); t.classList.add("measuring"); t.style.width = "auto"; g.colgroup.innerHTML = "";
+    for (const th of g.sortRow.children)
+      g.autoWidths[th.dataset.key] = Math.min(MAX_AUTO_W, Math.max(MIN_W, MIN_COL_W[th.dataset.key] || 0, th.offsetWidth));
     t.style.width = "max-content";
-    for (const th of $("sortRow").children) if (COLS.find(c => c.key === th.dataset.key)?.fitContent)
-      autoWidths[th.dataset.key] = Math.ceil(th.getBoundingClientRect().width);
+    for (const th of g.sortRow.children) if (COLS.find(c => c.key === th.dataset.key)?.fitContent)
+      g.autoWidths[th.dataset.key] = Math.ceil(th.getBoundingClientRect().width);
     t.classList.remove("measuring");
-    const keys = cols().map(c => c.key), avail = $("tableWrap").clientWidth - 2;
-    const total = () => keys.reduce((a, k) => a + (userWidths[k] || autoWidths[k]), 0);
+    const keys = g.cols().map(c => c.key), avail = g.wrap.clientWidth - 2;
+    const total = () => keys.reduce((a, k) => a + (g.userWidths[k] || g.autoWidths[k]), 0);
     let over = total() - avail;
-    const shrink = keys.filter(k => k in MIN_COL_W && !userWidths[k] && !COLS.find(c => c.key === k)?.fitContent);
+    const shrink = keys.filter(k => k in MIN_COL_W && !g.userWidths[k] && !COLS.find(c => c.key === k)?.fitContent);
     for (let pass = 0; over > 0 && pass < 4; pass++) {
-      const room = shrink.map(k => Math.max(0, autoWidths[k] - MIN_COL_W[k])), sum = room.reduce((a, b) => a + b, 0);
+      const room = shrink.map(k => Math.max(0, g.autoWidths[k] - MIN_COL_W[k])), sum = room.reduce((a, b) => a + b, 0);
       if (!sum) break;
-      shrink.forEach((k, i) => { autoWidths[k] -= Math.round(Math.min(room[i], over * room[i] / sum)); });
+      shrink.forEach((k, i) => { g.autoWidths[k] -= Math.round(Math.min(room[i], over * room[i] / sum)); });
       over = total() - avail;
     }
-    applyWidths();
+    applyWidths(g);
   }
 
-  function fitColumn(key) {   // double-click: size to the longest cell content
-    const i = cols().findIndex(c => c.key === key); if (i < 0) return;
+  function fitColumn(g, key) {   // double-click: size to the longest cell content
+    const i = g.cols().findIndex(c => c.key === key); if (i < 0) return;
     const probe = document.createElement("span");
     probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;font:14px 'Segoe UI',system-ui,sans-serif";
     document.body.appendChild(probe);
-    let w = $("sortRow").children[i].scrollWidth;
-    for (const tr of $("tbody").querySelectorAll("tr[data-id]")) { probe.innerHTML = tr.children[i].innerHTML; w = Math.max(w, probe.offsetWidth + 22); }
+    let w = g.sortRow.children[i].scrollWidth;
+    for (const tr of g.tbody.querySelectorAll("tr[data-id]")) { probe.innerHTML = tr.children[i].innerHTML; w = Math.max(w, probe.offsetWidth + 22); }
     probe.remove();
-    userWidths[key] = Math.max(MIN_W, Math.ceil(w));
-    try { localStorage.setItem("vt.widths", JSON.stringify(userWidths)); } catch {}
-    applyWidths();
+    g.userWidths[key] = Math.max(MIN_W, Math.ceil(w));
+    saveJSON("vt.widths." + g.key, g.userWidths);
+    applyWidths(g);
   }
 
-  function bindResizeEvents() {
-    $("sortRow").addEventListener("mousedown", e => {
+  function bindResizeEvents(g) {
+    g.sortRow.addEventListener("mousedown", e => {
       const h = e.target.closest(".rz"); if (!h) return;
       e.preventDefault(); e.stopPropagation(); closePopover();
-      const key = h.dataset.rz, col = $("colgroup").querySelector(`col[data-col="${key}"]`);
+      const key = h.dataset.rz, col = g.colgroup.querySelector(`col[data-col="${key}"]`);
       const startX = e.clientX, startW = col.getBoundingClientRect().width || parseFloat(col.style.width);
-      resizingKey = key; h.classList.add("dragging"); document.body.classList.add("resizing");
-      const move = ev => { userWidths[key] = Math.max(MIN_W, Math.round(startW + ev.clientX - startX)); applyWidths(); };
+      g.resizingKey = key; h.classList.add("dragging"); document.body.classList.add("resizing");
+      const move = ev => { g.userWidths[key] = Math.max(MIN_W, Math.round(startW + ev.clientX - startX)); applyWidths(g); };
       const up = () => {
         removeEventListener("mousemove", move); removeEventListener("mouseup", up);
-        h.classList.remove("dragging"); document.body.classList.remove("resizing"); resizingKey = null; applyWidths();
-        try { localStorage.setItem("vt.widths", JSON.stringify(userWidths)); } catch {}
-        justResized = true; setTimeout(() => justResized = false, 0);   // swallow the click that follows
+        h.classList.remove("dragging"); document.body.classList.remove("resizing"); g.resizingKey = null; applyWidths(g);
+        saveJSON("vt.widths." + g.key, g.userWidths);
+        g.justResized = true; setTimeout(() => g.justResized = false, 0);   // swallow the click that follows
       };
       addEventListener("mousemove", move); addEventListener("mouseup", up);
     });
-    $("sortRow").addEventListener("dblclick", e => { const h = e.target.closest(".rz"); if (h) { e.stopPropagation(); fitColumn(h.dataset.rz); } });
-
-    // window resize (or crossing the desktop/mobile breakpoint): refit the columns to the new table width
+    g.sortRow.addEventListener("dblclick", e => { const h = e.target.closest(".rz"); if (h) { e.stopPropagation(); fitColumn(g, h.dataset.rz); } });
     let lastWrapW = 0;
     new ResizeObserver(() => {
-      const w = $("tableWrap").clientWidth;
-      if (!w) return;   // hidden tab
-      if (Math.abs(w - lastWrapW) > 40) { lastWrapW = w; layoutPending = true; layoutColumns(); }
-      else if ($("table").classList.contains("fixed")) applyWidths();
-    }).observe($("tableWrap"));
+      const w = g.wrap.clientWidth;
+      if (!w) return;   // hidden tab or empty group
+      if (Math.abs(w - lastWrapW) > 40) { lastWrapW = w; g.layoutPending = true; layoutColumns(g); }
+      else if (g.table.classList.contains("fixed")) applyWidths(g);
+    }).observe(g.wrap);
   }
 
-  function renderFilterControls() {
-    for (const c of cols()) {
+  function renderFilterControls(g) {
+    for (const c of g.cols()) {
       if (!c.filter) continue;
-      const th = $("filterRow").querySelector(`th[data-f="${c.key}"]`); if (!th) continue;
-      th.classList.toggle("active", isActive(c));
+      const th = g.filterRow.querySelector(`th[data-f="${c.key}"]`); if (!th) continue;
+      th.classList.toggle("active", isActive(g, c));
       const el = th.querySelector("[data-f]");
       if (c.filter.kind === "text") {
-        if (document.activeElement !== el && el.value !== filters[c.key]) el.value = filters[c.key];
-        el.classList.toggle("f-active", isActive(c));
+        if (document.activeElement !== el && el.value !== g.filters[c.key]) el.value = g.filters[c.key];
+        el.classList.toggle("f-active", isActive(g, c));
       } else if (c.filter.kind === "select") {
-        const opts = c.filter.options(), cur = filters[c.key];
+        const opts = c.filter.options(), cur = g.filters[c.key];
         if (cur && !opts.some(o => o.value === cur)) opts.push({ value: cur, label: cur.replace(/^item:/, "") + " (none now)" });
         let html = `<option value="">${c.filter.all}</option>`, group = null;
         for (const o of opts) {
@@ -447,57 +457,57 @@ const Vehicles = (() => {
         if (group) html += `</optgroup>`;
         if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
         el.value = cur;
-        el.classList.toggle("f-active", isActive(c));
+        el.classList.toggle("f-active", isActive(g, c));
       } else {
-        const sel = filters[c.key];
+        const sel = g.filters[c.key];
         const one = sel.length === 1 && (c.filter.options().find(o => o.value === sel[0])?.label.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim() || sel[0]);
-        const mode = c.filter.modes && sel.length > 1 ? (filters[c.key + "Mode"] === "all" ? " (all)" : " (any)") : "";
+        const mode = c.filter.modes && sel.length > 1 ? (g.filters[c.key + "Mode"] === "all" ? " (all)" : " (any)") : "";
         el.innerHTML = `<span>${sel.length === 0 ? c.filter.all : sel.length === 1 ? esc(one) : `${sel.length} ${c.filter.unit || "selected"}${mode}`}</span>`;
         el.title = sel.join(", ");
-        el.classList.toggle("f-active", isActive(c));
+        el.classList.toggle("f-active", isActive(g, c));
       }
     }
-    const n = visible().length;
-    $("fCount").textContent = anyActive() ? `${n} of ${vehicles.length}` : `${vehicles.length}`;
-    $("fClear").disabled = !anyActive();
-    if (popKey) renderPopover();
+    const all = groupRows(g).length, n = groupVisible(g).length;
+    g.count.textContent = groupActive(g) ? `${n} of ${all}` : `${all}`;
   }
 
-  function bindFilterEvents() {
-    $("sortRow").addEventListener("click", e => {
-      const th = e.target.closest("th"); if (!th || justResized || e.target.closest(".rz")) return;
+  function bindFilterEvents(g) {
+    g.sortRow.addEventListener("click", e => {
+      const th = e.target.closest("th"); if (!th || g.justResized || e.target.closest(".rz")) return;
       const k = th.dataset.key;
-      sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: 1 };
-      renderHead(); renderTable();
+      g.sort = g.sort.key === k ? { key: k, dir: -g.sort.dir } : { key: k, dir: 1 };
+      renderHead(g); renderTable(g);
     });
-    $("filterRow").addEventListener("input", e => {
+    g.filterRow.addEventListener("input", e => {
       const k = e.target.dataset.f; if (!k || e.target.tagName !== "INPUT") return;
-      filters[k] = e.target.value.trim(); applyFilters();
+      g.filters[k] = e.target.value.trim(); applyFilters();
     });
-    $("filterRow").addEventListener("change", e => {
+    g.filterRow.addEventListener("change", e => {
       const k = e.target.dataset.f; if (!k || e.target.tagName !== "SELECT") return;
-      filters[k] = e.target.value; applyFilters();
+      g.filters[k] = e.target.value; applyFilters();
     });
-    $("filterRow").addEventListener("click", e => {
+    g.filterRow.addEventListener("click", e => {
       const b = e.target.closest(".f-multi"); if (!b) return;
-      popKey === b.dataset.f ? closePopover() : openPopover(b.dataset.f, b);
+      popKey === b.dataset.f && popGroup === g ? closePopover() : openPopover(g, b.dataset.f, b);
     });
   }
 
-  // multi-select popover (fixed-position so the scrolling table doesn't clip it)
-  let popover, popKey = null;
-  function openPopover(key, anchor) {
-    popKey = key;
+  // multi-select popover (fixed-position so the scrolling table doesn't clip it), shared by all vehicle tables
+  let popover, popKey = null, popGroup = null;
+  function openPopover(g, key, anchor) {
+    popGroup = g; popKey = key;
+    popover.dataset.key = "";
     const r = anchor.getBoundingClientRect(), p = popover;
     p.style.left = Math.min(r.left, innerWidth - 330) + "px"; p.style.top = r.bottom + 4 + "px";
     p.classList.add("open"); renderPopover();
     p.querySelector(".pop-search")?.focus();
   }
-  function closePopover() { popKey = null; popSearch = ""; popover.dataset.key = ""; popover.classList.remove("open"); }
+  function closePopover() { popKey = null; popGroup = null; popSearch = ""; popover.dataset.key = ""; popover.classList.remove("open"); }
   let popSearch = "";
   function renderPopover() {
+    const g = popGroup; if (!g) return;
     const c = COLS.find(x => x.key === popKey), counts = {};
-    for (const v of vehicles) if (passes(v, popKey)) {
+    for (const v of groupRows(g)) if (passes(g, v, popKey)) {
       for (const k of new Set(c.filter.getMany ? c.filter.getMany(v) : [c.filter.get(v)])) counts[k] = (counts[k] || 0) + 1;
     }
     const p = popover, q = popSearch.toLowerCase();
@@ -506,18 +516,18 @@ const Vehicles = (() => {
     const listHtml = items.map(o => {
       const head = o.group && o.group !== group ? `<div class="pop-group">${esc(o.group)}</div>` : "";
       group = o.group;
-      const dim = "dim" in o ? o.dim : !counts[o.value];   // explicit dim (cargo: not on any vehicle) or no matches
-      return head + `<label class="${dim ? "empty" : ""}"><input type="checkbox" value="${esc(o.value)}" ${filters[popKey].includes(o.value) ? "checked" : ""}>${o.label}<span class="n">${counts[o.value] || 0}</span></label>`;
+      const dim = "dim" in o ? o.dim : !counts[o.value];
+      return head + `<label class="${dim ? "empty" : ""}"><input type="checkbox" value="${esc(o.value)}" ${g.filters[popKey].includes(o.value) ? "checked" : ""}>${o.label}<span class="n">${counts[o.value] || 0}</span></label>`;
     }).join("") || `<div class="muted" style="padding:6px 8px;font-size:12px">No matches</div>`;
-    if (p.dataset.key !== popKey) {   // build the shell once per open so the search box keeps focus while typing
-      p.dataset.key = popKey;
+    if (p.dataset.key !== g.key + ":" + popKey) {
+      p.dataset.key = g.key + ":" + popKey;
       const mode = c.filter.modes ? `<div class="pop-mode">${c.filter.modeLabel || "Route includes"}
         <label><input type="radio" name="pm" value="any">any</label><label><input type="radio" name="pm" value="all">all</label> selected</div>` : "";
       p.innerHTML = (c.filter.search ? `<input class="f-input pop-search" type="search" placeholder="${c.filter.searchLabel || "Find station…"}">` : "") + mode +
         `<div class="pop-list"></div><div class="pop-foot"><button data-act="all">Show all</button><button data-act="close">Done</button></div>`;
     }
     p.querySelector(".pop-list").innerHTML = listHtml;
-    const rm = p.querySelector(`input[name="pm"][value="${filters[popKey + "Mode"] || "any"}"]`); if (rm) rm.checked = true;
+    const rm = p.querySelector(`input[name="pm"][value="${g.filters[popKey + "Mode"] || "any"}"]`); if (rm) rm.checked = true;
   }
   function bindPopoverEvents() {
     popover.addEventListener("input", e => {
@@ -525,15 +535,16 @@ const Vehicles = (() => {
       popSearch = e.target.value; renderPopover();
     });
     popover.addEventListener("change", e => {
-      if (e.target.name === "pm") { filters[popKey + "Mode"] = e.target.value; applyFilters(); return; }
+      const g = popGroup; if (!g) return;
+      if (e.target.name === "pm") { g.filters[popKey + "Mode"] = e.target.value; applyFilters(); return; }
       if (e.target.type !== "checkbox") return;
-      const list = filters[popKey], i = list.indexOf(e.target.value);
+      const list = g.filters[popKey], i = list.indexOf(e.target.value);
       e.target.checked ? i < 0 && list.push(e.target.value) : i >= 0 && list.splice(i, 1);
       applyFilters();
     });
     popover.addEventListener("click", e => {
-      const a = e.target.dataset.act;
-      if (a === "all") { filters[popKey] = []; applyFilters(); }
+      const a = e.target.dataset.act, g = popGroup;
+      if (a === "all" && g) { g.filters[popKey] = []; applyFilters(); }
       if (a === "close") closePopover();
     });
     document.addEventListener("mousedown", e => { if (popKey && !popover.contains(e.target) && !e.target.closest(".f-multi")) closePopover(); });
@@ -542,37 +553,57 @@ const Vehicles = (() => {
   }
 
   function applyFilters() {
-    saveFilters();
+    for (const g of vgroups) saveFilters(g);
     if (followId && !visible().some(v => v.id === followId)) followId = null;
-    renderFilterControls(); renderTable();
+    renderVehicleTables();
   }
 
   // ---- body -------------------------------------------------------------------------
-  function renderTable() {
-    const cs = cols(), col = cs.find(c => c.key === sort.key) || cs[0];
-    const rows = visible().sort((a, b) => {
+  function renderTable(g) {
+    const cs = g.cols(), col = cs.find(c => c.key === g.sort.key) || cs[0];
+    const rows = groupVisible(g).sort((a, b) => {
       const va = col.val(a), vb = col.val(b);
       const r = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
-      return r * sort.dir || idNum(a) - idNum(b);   // tie-break on the shown vehicle ID (always ascending)
+      return r * g.sort.dir || idNum(a) - idNum(b);   // tie-break on the shown vehicle ID (always ascending)
     });
-    $("tbody").innerHTML = rows.map(v =>
+    g.tbody.innerHTML = rows.map(v =>
       `<tr data-id="${esc(v.id)}" class="${v.id === hoverId || v.id === followId ? "hl" : ""}${cargoOpen.has(v.id) ? " cargo-open" : ""}">${cs.map((c, i) =>
         `<td class="${c.num ? "num" : ""} ${c.cls || ""}"><div class="cell">${c.cell(v)}</div>${i === 0 ? `<span class="rh" title="Drag to resize rows · double-click to reset"></span>` : ""}</td>`).join("")}</tr>`).join("")
-      || `<tr><td colspan="${cs.length}" class="muted">${vehicles.length ? "No vehicles match the filters." : "No vehicles found."}</td></tr>`;
+      || `<tr><td colspan="${cs.length}" class="muted">${groupRows(g).length ? "No vehicles match the filters." : "No vehicles found."}</td></tr>`;
   }
-  // ---- row height (fixed, resizable, remembered) -----------------------------------------
+  // show a group's table only when it has vehicles; header counts and the panel's "Clear filters" state
+  function renderVehicleTables() {
+    let shown = 0;
+    for (const g of vgroups) {
+      const n = groupRows(g).length;
+      g.root.hidden = !n;
+      if (!n) continue;
+      shown++;
+      renderHead(g); renderTable(g); layoutColumns(g);
+    }
+    $("vtEmpty").hidden = shown > 0 || !vehicles.length ? true : false;
+    if (!vehicles.length) $("vtEmpty").hidden = false;
+    const vis = visible().length;
+    $("fCount").textContent = vgroups.some(groupActive) ? `${vis} of ${vehicles.length}` : `${vehicles.length}`;
+    $("fClear").disabled = !vgroups.some(groupActive);
+    applyRowHeight();
+  }
+  // ---- row height (fixed, resizable, remembered; shared by all vehicle tables) ----------------
   const ROW_H_DEFAULT = 60, ROW_H_MIN = 30, ROW_H_MAX = 220, LINE_H = 19.6;
   let rowH = (() => { try { return +localStorage.getItem("vt.rowh") || ROW_H_DEFAULT; } catch { return ROW_H_DEFAULT; } })();
   function applyRowHeight() {
-    $("table").style.setProperty("--row-h", rowH + "px");
-    $("table").style.setProperty("--row-lines", Math.max(1, Math.floor((rowH - 10) / LINE_H)));
+    for (const g of vgroups) {
+      g.table.style.setProperty("--row-h", rowH + "px");
+      g.table.style.setProperty("--row-lines", Math.max(1, Math.floor((rowH - 10) / LINE_H)));
+    }
   }
   let rowResized = false;
   const cargoOpen = new Set();
-  function bindRowEvents() {
-    $("tbody").addEventListener("mouseover", e => { const tr = e.target.closest("tr[data-id]"); setHover(tr ? tr.dataset.id : null); });
-    $("tbody").addEventListener("mouseleave", () => setHover(null));
-    $("tbody").addEventListener("mousedown", e => {
+  function bindRowEvents(g) {
+    const body = g.tbody;
+    body.addEventListener("mouseover", e => { const tr = e.target.closest("tr[data-id]"); setHover(tr ? tr.dataset.id : null); });
+    body.addEventListener("mouseleave", () => setHover(null));
+    body.addEventListener("mousedown", e => {
       const h = e.target.closest(".rh"); if (!h) return;
       e.preventDefault(); e.stopPropagation();
       const startY = e.clientY, startH = rowH;
@@ -582,17 +613,16 @@ const Vehicles = (() => {
         removeEventListener("mousemove", move); removeEventListener("mouseup", up);
         document.body.classList.remove("row-resizing");
         try { localStorage.setItem("vt.rowh", rowH); } catch {}
-        rowResized = true; setTimeout(() => rowResized = false, 0);   // swallow the click that follows
+        rowResized = true; setTimeout(() => rowResized = false, 0);
       };
       addEventListener("mousemove", move); addEventListener("mouseup", up);
     });
-    $("tbody").addEventListener("dblclick", e => {
+    body.addEventListener("dblclick", e => {
       if (!e.target.closest(".rh")) return;
       rowH = ROW_H_DEFAULT; applyRowHeight(); try { localStorage.removeItem("vt.rowh"); } catch {}
     });
 
-    // hover popups: fuel details, cargo items, or full text for clamped cells
-    $("tbody").addEventListener("mousemove", e => {
+    body.addEventListener("mousemove", e => {
       if (document.body.classList.contains("row-resizing")) return hideCargoPop();
       const td = e.target.closest("td"), tr = td && td.closest("tr[data-id]");
       if (!tr) return hideCargoPop();
@@ -616,24 +646,44 @@ const Vehicles = (() => {
       cargoPop.style.left = Math.min(e.clientX + 14, innerWidth - r.width - 8) + "px";
       cargoPop.style.top = (e.clientY + 18 + r.height > innerHeight ? e.clientY - r.height - 10 : e.clientY + 18) + "px";
     });
-    $("tbody").addEventListener("mouseleave", hideCargoPop);
-    $("tableWrap").addEventListener("scroll", hideCargoPop);
+    body.addEventListener("mouseleave", hideCargoPop);
+    g.wrap.addEventListener("scroll", hideCargoPop);
 
-    // clicking a row follows it on the map and toggles that row's cargo open/closed (per-row state)
-    $("tbody").addEventListener("click", e => {
+    // clicking a row follows it on the map (vehicle tracking mode) and toggles that row's cargo open/closed
+    body.addEventListener("click", e => {
       const tr = e.target.closest("tr[data-id]"); if (!tr || rowResized || e.target.closest(".rh")) return;
       const id = tr.dataset.id;
       cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
       followId = followId === id ? null : id;
-      if (followId) startFollow(followId, true); else vmap.stopFollow();   // one thing at a time: not a player too
-      if (pickedStation) { pickedStation = null; if (stTable) stTable.render(stations); }
-      renderTable(); hideCargoPop();
+      if (followId) startFollow(followId, true); else vmap.stopFollow();
+      if (pickedStation) { pickedStation = null; renderStationTables(); }
+      renderAllVehicleRows(); hideCargoPop();
     });
   }
+  const renderAllVehicleRows = () => { for (const g of vgroups) renderTable(g); };
   function setHover(id) {
     if (id === hoverId) return;
     hoverId = id;
-    for (const tr of $("tbody").querySelectorAll("tr[data-id]")) tr.classList.toggle("hl", tr.dataset.id === hoverId || tr.dataset.id === followId);
+    for (const tr of root.querySelectorAll(".vt-body tr[data-id]")) tr.classList.toggle("hl", tr.dataset.id === hoverId || tr.dataset.id === followId);
+  }
+
+  // build the per-category tables inside the Vehicles panel
+  function buildVehicleGroups() {
+    const host = $("vtGroups");
+    for (const def of VGROUPS) {
+      const el = document.createElement("div");
+      el.className = "vt-group"; el.dataset.vg = def.key; el.hidden = true;
+      el.innerHTML = `<div class="vt-subhead"><h3>${def.icon}${esc(def.title)}</h3><span class="hint vg-count"></span></div>
+        <div class="table-wrap"><table class="vt-tbl"><colgroup></colgroup><thead><tr class="sort-row"></tr><tr class="filter-row"></tr></thead><tbody class="vt-body"></tbody></table></div>`;
+      host.appendChild(el);
+      const g = { ...def, root: el, wrap: el.querySelector(".table-wrap"), table: el.querySelector("table"), colgroup: el.querySelector("colgroup"),
+        sortRow: el.querySelector(".sort-row"), filterRow: el.querySelector(".filter-row"), tbody: el.querySelector("tbody"), count: el.querySelector(".vg-count"),
+        filters: loadGroupFilters(def.key), sort: { key: def.sort, dir: 1 }, userWidths: loadJSON("vt.widths." + def.key, null) ?? (def.key === "land" ? loadJSON("vt.widths", {}) : {}),
+        autoWidths: {}, headSig: "", layoutPending: true, resizingKey: null, justResized: false };
+      g.cols = () => def.cols.map(k => COLS.find(c => c.key === k)).filter(c => !c.optional || c.optional());
+      vgroups.push(g);
+      bindResizeEvents(g); bindFilterEvents(g); bindRowEvents(g);
+    }
   }
 
   function renderStats() {
@@ -670,9 +720,11 @@ const Vehicles = (() => {
       const routesSupported = !wheeled.length || wheeled.some(c => Array.isArray(c.Route));
       const selected = pendingSelection !== null && vehicles.find(v => String(v.id) === pendingSelection);
       if (selected) {
-        const defaults = freshFilters();
-        for (const c of cols()) if (c.filter && isActive(c) && !matchesFilter(selected, c)) filters[c.key] = defaults[c.key];
-        saveFilters();
+        const defaults = freshFilters(), sg = vgroups.find(g => g.has(selected));
+        if (sg) {
+          for (const c of sg.cols()) if (c.filter && isActive(sg, c) && !matchesFilter(sg, selected, c)) sg.filters[c.key] = defaults[c.key];
+          saveFilters(sg);
+        }
         hoverId = null; followId = selected.id; pendingSelection = null; vmap.stopFollow();
         if (!vmap.isOn("v:" + selected.type)) vmap.setLayers({ ["v:" + selected.type]: true });
       }
@@ -680,11 +732,11 @@ const Vehicles = (() => {
       banner.textContent = pendingSelection !== null ? "The selected vehicle is not available yet." :
         "Route / Next stop for wheeled vehicles need the patched FRM build — this server runs stock FRM, which reports every route as the placeholder \"PathName\". Trains show their timetable either way.";
       setConn(true);
-      renderStats(); renderHead(); renderTable(); layoutColumns(); renderLayerButtons();
+      renderStats(); renderVehicleTables(); renderLayerButtons();
       if (!fitted && vehicles.length) { vmap.autoFit(); fitted = true; }
       if (selected) {
         startFollow(followId, true);
-        scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
+        scrollRowIntoView(rowEl(followId));
       }
     } catch (e) {
       setConn(false, e.message);
@@ -813,15 +865,15 @@ const Vehicles = (() => {
                 legend: "vehicles", count: () => vehicles.filter(v => v.type === t).length })), ...networkLayers()],
       draw: (c, now) => draw(now),
       fitTo: () => { const vs = onMap(); return (vs.length ? vs : vehicles).map(v => worldToImg(v.loc.x, v.loc.y)); },
-      onPan: () => { if (followId) { followId = null; vmap.stopFollow(); renderTable(); } },
+      onPan: () => { if (followId) { followId = null; vmap.stopFollow(); renderAllVehicleRows(); } },
       onWheel: () => { if (vmap.following?.glide) vmap.following.glide.s1 = null; },   // zooming by hand during the glide onto a vehicle
-      onFollow: id => { if (followId && followId !== id) { followId = null; renderTable(); } },   // a player (or another vehicle) took over
+      onFollow: id => { if (followId && followId !== id) { followId = null; renderAllVehicleRows(); } },   // a player (or another vehicle) took over
       onSpot: (mx, my) => {   // clicking a vehicle on the map follows it (again: stops), like clicking its row
         const hit = vehicleAt(mx, my); if (!hit) return false;
         followId = followId === hit.v.id ? null : hit.v.id;
         if (followId) startFollow(followId, false); else vmap.stopFollow();
-        renderTable(); hideCargoPop();
-        if (followId) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
+        renderAllVehicleRows(); hideCargoPop();
+        if (followId) scrollRowIntoView(rowEl(followId));
         return true;
       },
     });
@@ -831,12 +883,13 @@ const Vehicles = (() => {
       if (vmap.dragging) return;
       const r = canvas.getBoundingClientRect(), hit = vehicleAt(e.clientX - r.left, e.clientY - r.top);
       setHover(hit ? hit.v.id : null);
-      if (hit) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(hit.v.id)}"]`));
+      if (hit) scrollRowIntoView(rowEl(hit.v.id));
       else {
         const st = stationAt(e.clientX - r.left, e.clientY - r.top);
-        if (st && stTable) {
-          const tr = $("stTable").querySelector(`tr[data-st="${CSS.escape(st.s.ID)}"]`);
-          if (tr) { for (const row of $("stTable").querySelectorAll("tr.hl")) row.classList.remove("hl"); tr.classList.add("hl"); scrollRowIntoView(tr); }
+        if (st && sgroups.length) {
+          const host = $("stGroups"), tr = host.querySelector(`tr[data-st="${CSS.escape(st.s.ID)}"]`);
+          for (const row of host.querySelectorAll("tr.hl")) if (row !== tr) row.classList.remove("hl");
+          if (tr) { tr.classList.add("hl"); scrollRowIntoView(tr); }
         }
       }
     });
@@ -1007,22 +1060,31 @@ const Vehicles = (() => {
 
   // a focused vehicle's stops: pulsing rings + always-on labels (stop number or Home/Paired, "→ next")
   const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
-  function drawStopHighlight(st, color, tag, isNext, now) {
+  // ring: a pulsing circle, only for the stops of a vehicle being tracked (clicked row / vehicle tracking mode).
+  // Hovering never draws a circle: the stop just gets the orange outline + label the other maps use for a highlight.
+  function drawStopHighlight(st, color, tag, isNext, now, ring = false) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
-    const pulse = (now % 1400) / 1400;
-    ctx.strokeStyle = hexA(color, 0.9 * (1 - pulse)); ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 12 + pulse * 20, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = isNext ? 3 : 2;
+    if (ring) {
+      const pulse = (now % 1400) / 1400;
+      ctx.strokeStyle = hexA(color, 0.9 * (1 - pulse)); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 12 + pulse * 20, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.strokeStyle = ring ? color : HOVER_COLOR; ctx.lineWidth = isNext || !ring ? 2.5 : 2;
     ctx.beginPath(); ctx.rect(p.x - 10, p.y - 10, 20, 20); ctx.stroke();
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013";
     ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
     const text = `${st.Name} · ${tag}${isNext ? " → next" : ""}`;
-    ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
     // below-right of the station, so it never collides with the focused vehicle's label (drawn above-right)
-    const w = ctx.measureText(text).width, ly = p.y + 6;
-    ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(p.x + 14, ly, w + 12, 20);
-    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(p.x + 14.5, ly + .5, w + 11, 19);
-    ctx.fillStyle = "#fff"; ctx.fillText(text, p.x + 20, ly + 10);
+    drawHoverLabel(text, p.x + 14, p.y + 6, ring ? color : HOVER_COLOR);
+  }
+  const HOVER_COLOR = "#fa9549";   // the orange every map uses for the hovered / located point (js/map.js)
+  // label box like the shared map's highlight label: dark box, coloured border, white text. (x, y) = top-left
+  function drawHoverLabel(text, x, y, color = HOVER_COLOR) {
+    ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(text).width;
+    ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(x, y, w + 12, 20);
+    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w + 11, 19);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, x + 6, y + 10);
   }
 
   // station list + color for a vehicle's kind of stops
@@ -1113,7 +1175,7 @@ const Vehicles = (() => {
       focusV.route.forEach((w, i) => {
         const st = list.find(s => s.Name === w.name); if (!st) return;
         const tag = focusDrone ? (i === 0 ? "Home" : "Paired") : `Stop ${i + 1}/${n}`;
-        drawStopHighlight(st, color, tag, w.name === focusV.nextStop, now);
+        drawStopHighlight(st, color, tag, w.name === focusV.nextStop, now, !!followId && focusV.id === followId);
       });
     }
 
@@ -1124,7 +1186,8 @@ const Vehicles = (() => {
       const m = motion.get(v.id); if (!m) continue;
       const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
       ctx.globalAlpha = focus && !isF ? 0.35 : 1;
-      if (isF) {
+      // circles only in vehicle tracking mode (the vehicle whose row / marker was clicked to follow it)
+      if (v.id === followId) {
         const pulse = (now % 1200) / 1200;
         ctx.strokeStyle = `rgba(250,149,73,${1 - pulse})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(p.x, p.y, 14 + pulse * 22, 0, Math.PI * 2); ctx.stroke();
@@ -1132,21 +1195,19 @@ const Vehicles = (() => {
         ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke();
       }
       drawMarker(v, p, c.rot, isF);
-      if (isF) {
+      if (isF) {   // hovered: the same orange-bordered label the other maps put beside a highlighted point
         const cg = cargoText(v);
         const label = `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.speed ? ` ${v.speed.toFixed(0)} km/h` : ""}${v.nextStop ? " → " + v.nextStop : ""}${cg ? " · " + cg : ""}`;
-        ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
-        const w = ctx.measureText(label).width;
-        ctx.fillStyle = "rgba(13,16,19,.9)"; ctx.fillRect(p.x + 20, p.y - 28, w + 12, 20);
-        ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 1; ctx.strokeRect(p.x + 20, p.y - 28, w + 12, 20);
-        ctx.fillStyle = "#fff"; ctx.fillText(label, p.x + 26, p.y - 18);
+        drawHoverLabel(label, p.x + 20, p.y - 28);
       }
       ctx.globalAlpha = 1;
     }
   }
 
-  // ---- stations table --------------------
-  let stTable, stations = [], pickedStation = null, stHoverStation = null, stTimer;
+  // ---- station tables: one per station category ------------------------------------------
+  // Drone Ports, Truck Stations (truck + fluid truck stations together) and Train Stations, each with its own
+  // sort, filters and column widths. Type only where types are mixed (Truck Stations); Paired only for Drone Ports.
+  let stations = [], pickedStation = null, stHoverStation = null, stTimer;
   const dash = `<span class="muted">—</span>`;
   const itemBits = (list, empty) => {
     const items = (list || []).filter(i => i.amount > 0);
@@ -1164,16 +1225,130 @@ const Vehicles = (() => {
     return `<span class="muted">empty</span>`;
   };
   const fuelFilter = r => r.kind === "train" ? "Electric" : (r.fuel && r.fuel[0] ? r.fuel[0].name : (r.fuelNote && r.fuelNote !== "empty" ? r.fuelNote.replace(/ \(none stored\)$/, "") : "Empty"));
+
+  // station status -> the same colourful pills the Vehicles tables use
+  function stationPillClass(r) {
+    const s = r.status || "";
+    if (!r.kind) {   // filter options: status text alone
+      if (/Cannot Unload|Not Enough Fuel/i.test(s)) return "s-error";
+      if (/Idle|No Drone|Docked|No platforms|Unknown/i.test(s)) return "s-stopped";
+      if (/Producing/i.test(s)) return "s-moving";
+      return "s-docking";
+    }
+    if (r.kind === "drone") {
+      if (/Cannot Unload|Not Enough Fuel/i.test(s)) return "s-error";
+      if (/En Route|Taking Off|Docking|Loading|Unloading/i.test(s)) return "s-docking";
+      return "s-stopped";   // Docked, No Drone
+    }
+    if (r.kind === "truck") {
+      if (/Idle/i.test(s)) return "s-stopped";
+      if (/Transfer/i.test(s)) return "s-docking";
+      if (/Producing|Loading|Unloading/i.test(s)) return "s-moving";
+      return "s-stopped";
+    }
+    if (/No platforms/i.test(s)) return "s-stopped";
+    if (/Idle/i.test(s)) return "s-stopped";
+    return "s-docking";   // a platform loading / unloading / docking
+  }
+  const stationStatusCell = r => r.status ? `<span class="pill ${stationPillClass(r)}">${esc(r.status)}</span>` : dash;
+  const stTypeIcon = type => icon(type, "icon sm");
+
+  // Load / unload setting. Truck stations: FRM doesn't send it yet (LoadMode is docking activity: Idle / Transferring),
+  // so "—" until it does. Train stations: each freight platform reports LoadingMode.
+  const MODE_MISSING = "FRM doesn't report this station's Load / Unload setting yet";
+  const truckModeCell = r => r.mode ? `<span class="pill ${r.mode === "Loading" ? "s-moving" : "s-docking"}">${esc(r.mode)}</span>`
+    : `<span class="muted" title="${MODE_MISSING}">—</span>`;
+  const REPLACE_MISSING = "Not yet reported by FRM (issue #343)";
+  const replaceFuelCell = r => r.replaceFuel == null ? `<span class="muted" title="${REPLACE_MISSING}">—</span>`
+    : `<span class="pill ${r.replaceFuel ? "s-moving" : "s-stopped"}" title="Replace differing fuel in the docked vehicle">${r.replaceFuel ? "Yes" : "No"}</span>`;
+  const trainModeCell = r => {
+    const plats = (r.platforms || []).filter(p => p.mode && p.mode !== "Empty Platform");
+    if (!plats.length) return dash;
+    const load = plats.filter(p => p.mode === "Loading").length, unload = plats.filter(p => p.mode === "Unloading").length;
+    const tip = plats.map((p, i) => `${p.name || "Platform " + (i + 1)}: ${p.mode}`).join("\n");
+    const bits = [];
+    if (load) bits.push(`<span class="pill s-moving">${load} loading</span>`);
+    if (unload) bits.push(`<span class="pill s-docking">${unload} unloading</span>`);
+    const other = plats.length - load - unload;
+    if (other) bits.push(`<span class="pill s-stopped">${other} other</span>`);
+    return `<span class="st-modes" title="${esc(tip)}">${bits.join(" ")}</span>`;
+  };
+  // Drone Ports: the paired port's name only (no "paired with"), clickable to select that port
+  const pairedCell = r => {
+    if (!r.paired) return `<span class="warn-text">not paired</span>`;
+    const peer = stations.find(s => s.kind === "drone" && s.name === r.paired);
+    return peer ? `<button type="button" class="st-pair" data-pair="${esc(peer.id)}" title="Select ${esc(r.paired)} and show it on the map">${esc(r.paired)}</button>`
+      : `<span title="Paired port not found in FRM's drone port list">${esc(r.paired)}</span>`;
+  };
+
+  const ST_COLS = {
+    name: label => ({ key: "name", label, minW: 140, val: r => r.name || r.id,
+      filter: { text: r => `${r.name} ${r.id} ${shortId(r.id)}`, placeholder: "#id or name" },
+      cell: r => `<span class="vname">${esc(r.name || r.type)}</span><span class="sub muted">${esc(shortId(r.id))}</span>` }),
+    type: { key: "type", label: "Type", minW: 130, val: r => r.type,
+      filter: { value: r => r.type, noun: "types", label: v => stTypeIcon(v) + esc(v) },
+      cell: r => `<span class="type">${stTypeIcon(r.type)}${esc(r.type)}</span>` },
+    status: { key: "status", label: "Status", minW: 100, val: r => r.status || "",
+      filter: { value: r => r.status || "Unknown", noun: "statuses", label: v => `<span class="pill ${stationPillClass({ kind: "", status: v })}">${esc(v)}</span>` },
+      cell: stationStatusCell },
+    paired: { key: "paired", label: "Paired", minW: 120, title: "Paired drone port · click a name to select it", val: r => r.paired || "",
+      filter: { value: r => r.paired || "Not paired", noun: "ports" }, cell: pairedCell },
+    mode: { key: "mode", label: "Mode", minW: 90, title: "Load / Unload setting", val: r => r.mode || "",
+      filter: { value: r => r.mode || "—", noun: "modes" }, cell: truckModeCell },
+    replace: { key: "replace", label: "Replace fuel", minW: 90, title: "Replace differing fuel in the docked vehicle (FRM issue #343)",
+      val: r => r.replaceFuel == null ? "" : r.replaceFuel ? "Yes" : "No",
+      filter: { value: r => r.replaceFuel == null ? "—" : r.replaceFuel ? "Yes" : "No", noun: "" }, cell: replaceFuelCell },
+    platforms: { key: "platforms", label: "Platforms", minW: 120, title: "Freight platforms set to Loading / Unloading", val: r => r.mode || "",
+      filter: { value: r => [...new Set((r.platforms || []).map(p => p.mode).filter(m => m && m !== "Empty Platform"))], noun: "modes" }, cell: trainModeCell },
+    fuel: { key: "fuel", label: "Fuel", minW: 120, val: r => fuelFilter(r),
+      filter: { value: fuelFilter, noun: "fuels", label: v => v === "Empty" || v === "Electric" ? v : icon(v, "icon sm") + esc(v) },
+      cell: fuelCell },
+    inv: { key: "inv", label: "Inventory", minW: 140, val: r => (r.inventory || []).map(i => i.name).join(" "),
+      filter: { value: r => (r.inventory || []).map(i => i.name), noun: "items", label: v => icon(v, "icon sm") + esc(v) },
+      cell: r => itemBits(r.inventory, `<span class="muted">empty</span>`) },
+    power: { key: "power", label: "Power", minW: 90, num: true, val: r => r.power ? r.power.powerConsumed : -1,
+      filter: { value: r => !r.power || r.power.circuitId < 0 ? "No power" : r.power.fuseTriggered ? "Fuse tripped" : "Powered", noun: "",
+        all: () => ["Powered", "No power", "Fuse tripped"].map(v => ({ value: v })) },
+      cell: r => !r.power ? dash : r.power.fuseTriggered ? `<span class="bad-text">fuse</span>`
+        : r.power.circuitId < 0 ? `<span class="muted">none</span>`
+        : `${fmtNum(r.power.powerConsumed, 1)} MW` },
+  };
+  const SGROUPS = [
+    { key: "drone", kind: "drone", title: "Drone Ports", icon: "Drone Port", name: "Port", cols: ["name", "status", "paired", "fuel", "inv", "power"] },
+    { key: "truck", kind: "truck", title: "Truck Stations", icon: "Truck Station", name: "Station", cols: ["name", "type", "status", "mode", "replace", "fuel", "inv", "power"] },
+    { key: "train", kind: "train", title: "Train Stations", icon: "Train Station", name: "Station", cols: ["name", "status", "platforms", "fuel", "inv", "power"] },
+  ];
+  const sgroups = [];
+  const stRows = g => stations.filter(r => r.kind === g.kind);
+
+  function updateStationCount() {
+    const n = sgroups.reduce((a, g) => a + (g.table ? g.table.filtered.length : 0), 0), all = stations.length;
+    const filtered = sgroups.some(g => g.table && g.table.hasFilters());
+    $("stCount").textContent = filtered ? `${n} of ${all}` : `${all}`;
+    $("stClear").disabled = !filtered;
+    for (const g of sgroups) {
+      const rows = stRows(g), vis = g.table ? g.table.filtered.length : rows.length;
+      g.count.textContent = g.table && g.table.hasFilters() ? `${vis} of ${rows.length}` : `${rows.length}`;
+    }
+  }
+  function renderStationTables() {
+    let shown = 0;
+    for (const g of sgroups) {
+      const rows = stRows(g);
+      g.root.hidden = !rows.length;
+      if (rows.length) shown++;
+      g.table.render(rows);
+    }
+    $("stEmpty").hidden = shown > 0;
+    updateStationCount();
+  }
   function renderStations(rows) {
     stations = rows || [];
-    if (!stTable) return;
-    stTable.render(stations);
-    const n = stTable.filtered.length, all = stations.length;
-    $("stCount").textContent = stTable.hasFilters() ? `${n} of ${all}` : `${all}`;
-    $("stClear").disabled = !stTable.hasFilters();
+    if (!sgroups.length) return;
+    renderStationTables();
   }
   async function pollStations() {
-    if (activeTab !== "vehicles" || !stTable) return;
+    if (activeTab !== "vehicles" || !sgroups.length) return;
     try {
       const r = await fetch("/stations", { cache: "no-store" });
       const j = await r.json();
@@ -1182,74 +1357,58 @@ const Vehicles = (() => {
     } catch (e) {
       if (!stations.length) {
         $("stCount").textContent = "";
-        stTable.render([]);
-        stTable.body.innerHTML = `<tr><td colspan="${stTable.cols.length}" class="muted">${esc(e.message || "Stations unavailable.")}</td></tr>`;
+        $("stEmpty").hidden = false; $("stEmpty").textContent = e.message || "Stations unavailable.";
       }
     }
   }
-  function bindStationTable() {
-    stTable = new DataTable($("stTable"), [
-      { key: "name", label: "Station", minW: 140, val: r => r.name || r.id,
-        filter: { text: r => `${r.name} ${r.id} ${shortId(r.id)}`, placeholder: "#id or name" },
-        cell: r => `<span class="vname">${esc(r.name || r.type)}</span><span class="sub muted">${esc(shortId(r.id))}</span>` },
-      { key: "type", label: "Type", minW: 120, val: r => r.type,
-        filter: { value: r => r.type, noun: "types", all: () => ["Truck Station", "Fluid Truck Station", "Train Station", "Drone Port"].map(v => ({ value: v })) },
-        cell: r => esc(r.type) },
-      { key: "status", label: "Status", minW: 100, val: r => r.status || "",
-        filter: { value: r => r.status || "Unknown", noun: "statuses" },
-        cell: r => r.status ? esc(r.status) : dash },
-      { key: "mode", label: "Mode", minW: 90, title: "Load / unload when FRM reports it", val: r => r.mode || "",
-        filter: { value: r => r.mode || "—", noun: "modes" },
-        cell: r => r.mode ? esc(r.mode) : dash },
-      { key: "fuel", label: "Fuel", minW: 130, val: r => fuelFilter(r),
-        filter: { value: fuelFilter, noun: "fuels", label: v => v === "Empty" || v === "Electric" ? v : icon(v, "icon sm") + esc(v) },
-        cell: fuelCell },
-      { key: "inv", label: "Inventory", minW: 140, val: r => (r.inventory || []).map(i => i.name).join(" "),
-        filter: { value: r => (r.inventory || []).map(i => i.name), noun: "items", label: v => icon(v, "icon sm") + esc(v) },
-        cell: r => itemBits(r.inventory, `<span class="muted">empty</span>`) },
-      { key: "power", label: "Power", minW: 90, num: true, val: r => r.power ? r.power.powerConsumed : -1,
-        filter: { value: r => !r.power || r.power.circuitId < 0 ? "No power" : r.power.fuseTriggered ? "Fuse tripped" : "Powered", noun: "",
-          all: () => ["Powered", "No power", "Fuse tripped"].map(v => ({ value: v })) },
-        cell: r => !r.power ? dash : r.power.fuseTriggered ? `<span class="bad-text">fuse</span>`
-          : r.power.circuitId < 0 ? `<span class="muted">none</span>`
-          : `${fmtNum(r.power.powerConsumed, 1)} MW` },
-      { key: "extra", label: "Details", minW: 130, val: r => r.paired || (r.replaceFuel == null ? "" : r.replaceFuel ? "replace on" : "replace off") || (r.platforms ? r.platforms.length : 0),
-        filter: { text: r => [r.paired, r.replaceFuel == null ? "" : r.replaceFuel ? "replace differing fuel on" : "replace differing fuel off",
-          r.docked != null ? `${r.docked} docked` : "", r.platforms ? `${r.platforms.length} platforms` : ""].join(" "), placeholder: "paired, platforms…" },
-        cell: r => {
-          const bits = [];
-          if (r.kind === "drone") bits.push(r.paired ? `paired with ${esc(r.paired)}` : `<span class="warn-text">not paired</span>`);
-          if (r.kind === "train") bits.push(`${(r.platforms || []).length} platform${(r.platforms || []).length === 1 ? "" : "s"}`);
-          if (r.docked != null) bits.push(`${fmtNum(r.docked)} docked`);
-          if (r.replaceFuel != null) bits.push(r.replaceFuel ? "replace fuel on" : "replace fuel off");
-          return bits.join("<br>") || dash;
-        } },
-    ], { sortKey: "type", dir: 1, storeKey: "st.sort", empty: "No stations found.",
-         onFilter: () => { const n = stTable.filtered.length, all = stations.length; $("stCount").textContent = stTable.hasFilters() ? `${n} of ${all}` : `${all}`; $("stClear").disabled = !stTable.hasFilters(); },
-         rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedStation ? "sel" : ""}"` });
-    $("stClear").addEventListener("click", () => stTable.clearFilters());
-    $("stTable").addEventListener("click", e => {
-      const tr = e.target.closest("tr[data-st]"); if (!tr) return;
-      pickedStation = pickedStation === tr.dataset.st ? null : tr.dataset.st;
-      const row = stations.find(s => s.id === pickedStation);
-      if (row) {
-        followId = null; hoverId = null; renderTable();
-        const layer = { truck: "truckStations", train: "trainStations", drone: "dronePorts" }[row.kind];
-        if (layer && !vmap.isOn(layer)) vmap.setLayers({ [layer]: true });
-        centerOnLoc(row.location, true);
-      }
-      stTable.render(stations);
-    });
-    $("stTable").addEventListener("mouseover", e => {
-      const tr = e.target.closest("tr[data-st]");
-      for (const row of $("stTable").querySelectorAll("tr.hl")) if (row !== tr) row.classList.remove("hl");
-      if (tr) tr.classList.add("hl");
-      stHoverStation = tr ? tr.dataset.st : null;   // highlights the station on the map (see draw)
-    });
-    $("stTable").addEventListener("mouseleave", () => {
-      for (const row of $("stTable").querySelectorAll("tr.hl")) row.classList.remove("hl");
-      stHoverStation = null;
-    });
+  // select a station (row click, or a paired-port link): centre the map on it and keep it highlighted
+  function pickStation(id, toggle = true) {
+    pickedStation = toggle && pickedStation === id ? null : id;
+    const row = stations.find(s => s.id === pickedStation);
+    if (row) {
+      followId = null; hoverId = null; renderAllVehicleRows();
+      const layer = { truck: "truckStations", train: "trainStations", drone: "dronePorts" }[row.kind];
+      if (layer && !vmap.isOn(layer)) vmap.setLayers({ [layer]: true });
+      centerOnLoc(row.location, true);
+    }
+    renderStationTables();
+    if (row) {
+      const tr = $("stGroups").querySelector(`tr[data-st="${CSS.escape(row.id)}"]`);
+      if (tr) scrollRowIntoView(tr);
+    }
+  }
+  function bindStationTables() {
+    const host = $("stGroups");
+    for (const def of SGROUPS) {
+      const el = document.createElement("div");
+      el.className = "vt-group st-group"; el.dataset.sg = def.key; el.hidden = true;
+      el.innerHTML = `<div class="vt-subhead"><h3>${icon(def.icon, "icon sm")}${esc(def.title)}</h3><span class="hint sg-count"></span></div>
+        <div class="table-wrap dtw"></div>`;
+      host.appendChild(el);
+      const cols = def.cols.map(k => k === "name" ? ST_COLS.name(def.name) : ST_COLS[k]);
+      const g = { ...def, root: el, count: el.querySelector(".sg-count") };
+      g.table = new DataTable(el.querySelector(".table-wrap"), cols, { sortKey: "name", dir: 1, storeKey: "st." + def.key, empty: "No stations match the filters.",
+        onFilter: updateStationCount,
+        rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedStation ? "sel" : ""}"` });
+      sgroups.push(g);
+      el.addEventListener("click", e => {
+        const pair = e.target.closest("[data-pair]");
+        if (pair) { e.stopPropagation(); pickStation(pair.dataset.pair, false); return; }
+        const tr = e.target.closest("tr[data-st]"); if (!tr) return;
+        pickStation(tr.dataset.st);
+      });
+      el.addEventListener("mouseover", e => {
+        const tr = e.target.closest("tr[data-st]");
+        for (const row of host.querySelectorAll("tr.hl")) if (row !== tr) row.classList.remove("hl");
+        if (tr) tr.classList.add("hl");
+        stHoverStation = tr ? tr.dataset.st : null;   // highlights the station on the map (see draw)
+      });
+      el.addEventListener("mouseleave", () => {
+        for (const row of host.querySelectorAll("tr.hl")) row.classList.remove("hl");
+        stHoverStation = null;
+      });
+    }
+    $("stClear").addEventListener("click", () => { for (const g of sgroups) g.table.clearFilters(); });
   }
 
   let banner, timer;
@@ -1259,31 +1418,28 @@ const Vehicles = (() => {
         <div class="vt-stack">
           <section class="card vt-table">
             <div class="map-head vt-head"><h2>Vehicles</h2><span class="hint" id="fCount"></span><button class="b" id="fClear">Clear filters</button></div>
-            <div class="table-wrap" id="tableWrap">
-              <table id="table">
-                <colgroup id="colgroup"></colgroup>
-                <thead>
-                  <tr class="sort-row" id="sortRow"></tr>
-                  <tr class="filter-row" id="filterRow"></tr>
-                </thead>
-                <tbody id="tbody"></tbody>
-              </table>
+            <div class="vt-groups" id="tableWrap">
+              <div class="vt-groups-list" id="vtGroups"></div>
+              <p class="muted vt-empty" id="vtEmpty" hidden>No vehicles found.</p>
             </div>
           </section>
           <section class="card st-card">
             <div class="card-head"><h2>Stations</h2><span class="hint" id="stCount"></span><button class="b" id="stClear">Clear filters</button></div>
-            <div class="table-wrap dtw tall" id="stTable"></div>
+            <div class="vt-groups" id="stGroupsWrap">
+              <div class="vt-groups-list" id="stGroups"></div>
+              <p class="muted vt-empty" id="stEmpty" hidden>No stations found.</p>
+            </div>
           </section>
         </div>
       </div>
       <section class="card map-panel veh-map"><div id="vehMap"></div></section>`;
     banner = document.createElement("div"); banner.className = "banner"; root.before(banner);
     popover = document.createElement("div"); popover.className = "popover"; document.body.appendChild(popover);
-    bindResizeEvents(); bindFilterEvents(); bindPopoverEvents(); bindRowEvents();
+    buildVehicleGroups(); bindPopoverEvents();
     initMap();
-    bindStationTable();
-    $("fClear").addEventListener("click", () => { filters = freshFilters(); closePopover(); applyFilters(); });
-    vmap.resize(); renderHead(); renderLayerButtons(); applyRowHeight();
+    bindStationTables();
+    $("fClear").addEventListener("click", () => { for (const g of vgroups) g.filters = freshFilters(); closePopover(); applyFilters(); });
+    vmap.resize(); renderVehicleTables(); renderLayerButtons(); applyRowHeight();
   }
   // Transport data is also used by the Overview, Power, and other maps before this tab is opened.
   const showsNetwork = () => activeTab === "vehicles" || activeTab === "overview" ||

@@ -107,3 +107,26 @@ func TestLoadUnload(t *testing.T) {
 		t.Fatal("load/unload names")
 	}
 }
+
+func TestTruckReplaceFuelAlternateNames(t *testing.T) {
+	for _, raw := range []string{
+		`{"ID":"a","ReplaceFuel":true}`,
+		`{"ID":"a","IsForceVehicleFuelType":true}`,
+		`{"ID":"a","ReplaceDifferingFuel":true}`,
+	} {
+		var s truckStationIn
+		if err := json.Unmarshal([]byte(raw), &s); err != nil {
+			t.Fatal(err)
+		}
+		if row := fromTruckStation(s); row.ReplaceFuel == nil || !*row.ReplaceFuel {
+			t.Fatalf("%s: expected replace-fuel true, got %+v", raw, row.ReplaceFuel)
+		}
+	}
+	var off truckStationIn
+	if err := json.Unmarshal([]byte(`{"ID":"a","ReplaceFuel":false}`), &off); err != nil {
+		t.Fatal(err)
+	}
+	if row := fromTruckStation(off); row.ReplaceFuel == nil || *row.ReplaceFuel {
+		t.Fatal("expected replace-fuel false")
+	}
+}

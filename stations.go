@@ -52,21 +52,23 @@ type stationRow struct {
 }
 
 type truckStationIn struct {
-	ID                   string
-	Name                 string
-	ClassName            string
-	Location             *Vec `json:"location"`
-	LoadMode             string
-	StationStatus        string
-	LoadingMode          string
-	TransferRate         float64
-	FuelRate             float64
-	DockVehicleCount     *float64
-	Inventory            []Amount
-	FuelInventory        []Amount
-	PowerInfo            *PowerInfo
-	ForceVehicleFuelType *bool
-	ReplaceDifferingFuel *bool
+	ID                     string
+	Name                   string
+	ClassName              string
+	Location               *Vec `json:"location"`
+	LoadMode               string
+	StationStatus          string
+	LoadingMode            string
+	TransferRate           float64
+	FuelRate               float64
+	DockVehicleCount       *float64
+	Inventory              []Amount
+	FuelInventory          []Amount
+	PowerInfo              *PowerInfo
+	ForceVehicleFuelType   *bool
+	ReplaceDifferingFuel   *bool
+	ReplaceFuel            *bool
+	IsForceVehicleFuelType *bool
 }
 
 type trainPlatformIn struct {
@@ -195,11 +197,15 @@ func truckStatus(s truckStationIn) string {
 	return ""
 }
 
+// The truck station's "Replace differing fuel" toggle, under whichever name FRM ends up using (issue #343).
+// nil when FRM doesn't send it, so the table shows "—" instead of a made-up value.
 func replaceFuelOf(s truckStationIn) *bool {
-	if s.ForceVehicleFuelType != nil {
-		return s.ForceVehicleFuelType
+	for _, v := range []*bool{s.ForceVehicleFuelType, s.IsForceVehicleFuelType, s.ReplaceDifferingFuel, s.ReplaceFuel} {
+		if v != nil {
+			return v
+		}
 	}
-	return s.ReplaceDifferingFuel
+	return nil
 }
 
 func fromTruckStation(s truckStationIn) stationRow {
