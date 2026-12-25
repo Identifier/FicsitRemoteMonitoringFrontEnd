@@ -225,7 +225,7 @@ const Power = (() => {
   // map: ring the supply side blue and the controlled side orange, fade everything else
   function showSides(row) {
     sideShown = row;
-    if (!row) { map.setEmphasis(null); return; }
+    if (!row) { map.setEmphasis(selGen ? new Map([[selGen, "#fa9549"]]) : null); return; }   // a selected generator keeps its ring
     if (!map.isOn("use")) map.setLayers({ use: true });   // consumers have to be visible to be ringed
     const em = new Map();
     for (const p of map.all(true)) if (p.circuits) {
@@ -784,10 +784,7 @@ const Power = (() => {
         tr.classList.toggle("sel", (tr.dataset.gid || tr.dataset.sw) === (selGen || selSw));
     };
     // hover emphasis (layout chips, breakdown bars) ends back at the selection: the selected generator's ring, or a selected switch's sides
-    const restoreSel = () => {
-      if (selGen) map.setEmphasis(new Map([[selGen, "#fa9549"]]));
-      else { map.setEmphasis(null); showSides(selSw ? switchRows().find(r => r.id === selSw) : null); }
-    };
+    const restoreSel = () => showSides(selSw ? switchRows().find(r => r.id === selSw) : null);   // null: the selected generator's ring (or nothing)
     // select in Generators & switches; zoom only on double-click
     const selectUnit = (id, kind, { zoom = false } = {}) => {
       if (kind === "sw") {
