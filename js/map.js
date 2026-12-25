@@ -1285,7 +1285,7 @@ class MapView {
     if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
     this.playerButton();
   }
-  // fly to a point and pulse it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
+  // fly to a point (turns its layer on if needed); follow: and then stay on it as it moves
   locate(id, follow) {
     const p = this.find(id); if (!p) return;
     const l = this.layers.find(x => x.key === p.layer); if (!l.on) { l.on = true; this.renderButtons(); }
@@ -1296,7 +1296,6 @@ class MapView {
   }
   // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there
   startFollow(p, r, s1) {
-    const v = this.view;
     this.anim = null;
     if (this.opts.onFollow) this.opts.onFollow(p.id);
     return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
@@ -1383,7 +1382,7 @@ class MapView {
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
     const bright = [];
     const emph = [], top = [];
-    const hasEmph = !!(this.emphasis || this.hoverId != null);
+    const dim = this.emphasis ? 0.25 : this.hoverId != null ? 0.6 : 1;   // others fade hard behind a selection, lightly behind a plain hover
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
@@ -1391,10 +1390,10 @@ class MapView {
       for (const p of this.points[l.key] || []) {
         const s = this.toScreen(p.ip);
         if (s.x < -10 || s.y < -10 || s.x > r.width + 10 || s.y > r.height + 10) continue;
-        if (p.id === this.hoverId) { emph.push([p, s, l, rad, "#fa9549", true]); continue; }
+        if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || "#fa9549", true]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
         if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis.get(p.id), false]); continue; }
-        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : hasEmph ? 0.25 : 1);
+        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : dim);
       }
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for

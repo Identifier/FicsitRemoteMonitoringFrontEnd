@@ -575,9 +575,9 @@ const Production = (() => {
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
       if (e.target.closest("#pUnfocus")) { unfocus(); return; }
       const tr = e.target.closest("tr[data-item]");
-      if (tr) focus(tr.dataset.item);
+      if (tr && e.detail < 2) focus(tr.dataset.item);
       const mr = e.target.closest("tr[data-mid]");
-      if (mr) {
+      if (mr && e.detail < 2) {
         selMachine = selMachine === mr.dataset.mid ? null : mr.dataset.mid;
         emphasize();
         for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
