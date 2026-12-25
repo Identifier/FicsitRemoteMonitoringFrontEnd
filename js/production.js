@@ -550,7 +550,15 @@ const Production = (() => {
       world: { replaces: ["machines"], on: l => l.group === "Belts" || l.group === "Pipes" },   // its machines (per type) instead of the shared dots
       layers: [...GAME_BUILDINGS, "Other"].map(b => ({ key: "b:" + b, group: "Machines", label: b, color: "var(--ok)", size: 4, legend: "machines", swatchHtml: b === "Other" ? "" : icon(b, "icon sm") })),
       tooltip: p => { const m = machines.find(x => x.id === p.id); return m ? machinePop(m) : ""; },
-      onHover: p => { if (p) machineTable.reveal(r => r.id === p.id); hl(p && p.id); },
+      onHover: p => hl(p && p.id),
+      onClick: p => {
+        if (!p) return;
+        selMachine = selMachine === p.id ? null : p.id;
+        emphasize();
+        if (selMachine) machineTable.reveal(r => r.id === selMachine);
+        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
+        if (selMachine) $("pMachines").querySelector(`tr[data-mid="${CSS.escape(selMachine)}"]`)?.classList.add("sel");
+      },
     });
 
     $("pSearch").addEventListener("input", e => { ui.q = e.target.value; saveUi(); render(); });

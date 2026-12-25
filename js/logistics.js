@@ -252,15 +252,15 @@ function makeNetTab(kind) {
       highlight: () => picked || (pickedSt ? [...linkedNets()] : null),
       onNetClick: nid => { if (nid) pick(nid, true); else if (picked) pick(null, true); else if (pickedSt) pickStorage(null, true); },   // empty map = clear
       onClick: p => { if (p.storage) pickStorage(p.storage, true); else if (p.net && net(p.net)) pick(p.net, true); else if (p.pump?.n) pick(p.pump.n, true); },
-      onNetHover: nid => {   // map hover -> the row lights up and scrolls into view
+      onNetHover: nid => {   // map hover -> the row lights up (without scrolling the table)
         for (const tr of $(id("Nets")).querySelectorAll("tr.hl")) tr.classList.remove("hl");
         const tr = nid && $(id("Nets")).querySelector(`tr[data-net="${CSS.escape(nid)}"]`);
-        if (tr) { tr.classList.add("hl"); scrollRowIntoView(tr); }
+        if (tr) tr.classList.add("hl");
       },
       onHover: p => {
         for (const tr of $(id("Store")).querySelectorAll("tr.hl")) tr.classList.remove("hl");
         const tr = p?.storage && $(id("Store")).querySelector(`tr[data-st="${CSS.escape(p.storage)}"]`);
-        if (tr) { tr.classList.add("hl"); scrollRowIntoView(tr); }
+        if (tr) tr.classList.add("hl");
       },
       // Fit frames what the two tables show
       fitTo: () => [...myNets().filter(n => passes(n)).flatMap(n => [worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])]),
