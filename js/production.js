@@ -248,7 +248,7 @@ const Production = (() => {
                                    run: on => { machineTable.sort = on ? { key: "status", dir: 1 } : { key, dir }; } });
   const TILE_ACTS = {
     // "Machines" is a reset, so it's never shown as active
-    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; ui.mode = "all"; pollHistory(); } },
+    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; selMachine = null; ui.mode = "all"; pollHistory(); } },
     production: bldAct(false), extractors: bldAct(true),
     working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
@@ -356,6 +356,12 @@ const Production = (() => {
       ${recipeList(it.name)}`;
   }
 
+  function emphasize() {
+    const vm = machineTable?.filtered || [];
+    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]])
+      : focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+  }
+
   function render() {
     if (!loaded) return;
     renderTiles(); renderChips();
@@ -381,7 +387,7 @@ const Production = (() => {
     const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
     map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
       () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); map.fit(); });
-    map.setEmphasis(focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+    emphasize();
     renderDetail();
   }
 
@@ -390,6 +396,7 @@ const Production = (() => {
   function focus(name) {
     const off = selected === name;
     selected = focusItem = off ? "" : name;
+    selMachine = null;
     render(); pollHistory();
     if (off) map.fit(); else { map.fitEmphasis(); $("pMachines").scrollTop = 0; }
   }
@@ -565,14 +572,21 @@ const Production = (() => {
       const mr = e.target.closest("tr[data-mid]");
       if (mr) {
         selMachine = selMachine === mr.dataset.mid ? null : mr.dataset.mid;
-        map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : null);
+        emphasize();
         for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
         if (selMachine) mr.classList.add("sel");
       }
     });
     root.addEventListener("dblclick", e => {
       const mr = e.target.closest("tr[data-mid]");
-      if (mr) { selMachine = mr.dataset.mid; map.setEmphasis(new Map([[selMachine, "#fa9549"]])); map.fitEmphasis(); return; }
+      if (mr) {
+        selMachine = mr.dataset.mid;
+        emphasize();
+        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
+        mr.classList.add("sel");
+        map.fitEmphasis();
+        return;
+      }
       const tr = e.target.closest("tr[data-item]");
       if (tr) { if (selected !== tr.dataset.item) focus(tr.dataset.item); map.fitEmphasis(); }
     });
