@@ -96,6 +96,7 @@ const Pop = {
  *   onFollow(id)                    the map started following a point (a tab that keeps something centred itself should stop)
  *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
+ *   fade(point|wire) -> bool        draws what isn't on the network the tab is focused on faintly (selected power grid, belt network, sink…)
  *   dim                             darkening over the map image (0-1)
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
@@ -876,7 +877,7 @@ class MapView {
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
-    this.points = {}; this.hoverId = null; this.focus = null; this.fitted = false;
+    this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
     // remembered on/off per map (".v3": the defaults changed when every map got every layer, so start over once)
     this.storeKey = opts.storeKey + ".v3";
@@ -1407,7 +1408,7 @@ class MapView {
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
   }
-  // emphasis: Map id -> ring colour; those points stand out and everything else fades (null clears it)
+  // emphasis: Map id -> ring colour; those points get a ring (null clears it). Fading is separate: a tab's opts.fade, for a network it's focused on
   setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
   fitEmphasis() {
     const ids = this.emphasis || (this.hoverId != null ? new Map([[this.hoverId, "#fa9549"]]) : null);
@@ -1483,7 +1484,7 @@ class MapView {
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
     const bright = [];
     const emph = [], top = [];
-    const dim = this.emphasis ? 0.25 : 1;   // others fade only behind a selection, never for a plain hover
+    // emphasis only rings points; fading is for a tab's own network focus (opts.fade, e.g. the selected power grid)
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
@@ -1494,7 +1495,7 @@ class MapView {
         if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || "#fa9549", true]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
         if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis.get(p.id), false]); continue; }
-        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : dim);
+        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : 1);
       }
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for

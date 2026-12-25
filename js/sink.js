@@ -232,6 +232,7 @@ const SinkTab = (() => {
         { key: "sinks", group: "Sinks", label: "AWESOME Sinks", color: SINK_COLOR, size: 6.5, shape: "drain", legend: "sinks" },
         { key: "feeds", group: "Sinks", label: "Machines feeding them", color: FEED_COLOR, size: 3.2 },
       ],
+      fade: p => !!sel && (p.layer === "sinks" ? p.id !== sel : p.layer === "feeds" ? !p.sinks?.has(sel) : false),   // off the selected sink's feed chain
       onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
       onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
     });

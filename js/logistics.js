@@ -67,7 +67,7 @@ function makeNetTab(kind) {
   const linkedSt = () => new Set(picked ? net(picked)?.st || [] : []);
   const linkedNets = () => new Set(pickedSt ? netsOf(pickedSt).map(n => n.id) : []);
 
-  function emphasize() {   // on the map: the picked pump/storage, or the picked network's storage, ringed; the rest fades
+  function emphasize() {   // on the map: the picked pump/storage, or the picked network's storage, ringed
     const ids = pickedPump ? [pickedPump] : pickedSt ? [pickedSt] : picked ? [...linkedSt()] : [];
     map.setEmphasis(ids.length ? new Map(ids.map(x => [x, "#fa9549"])) : null);
   }
@@ -250,6 +250,7 @@ function makeNetTab(kind) {
       logistics: b => { const n = net(b.n); return !n || n.kind !== kind || passes(n); },   // the map follows both tables' filters
       storage: s => !mine(s) || stPasses(s),
       highlight: () => picked || (pickedSt ? [...linkedNets()] : null),
+      fade: p => !!picked && ((p.storage != null && !linkedSt().has(p.storage)) || (p.pump != null && p.pump.n !== picked)),   // off the picked network
       onNetClick: nid => { if (nid) pick(nid, true); else if (picked) pick(null, true); else if (pickedSt) pickStorage(null, true); },   // empty map = clear
       onClick: p => { if (p.storage) pickStorage(p.storage, true); else if (p.net && net(p.net)) pick(p.net, true); else if (p.pump?.n) pick(p.pump.n, true); },
       onNetHover: nid => {   // map hover -> the row lights up (without scrolling the table)

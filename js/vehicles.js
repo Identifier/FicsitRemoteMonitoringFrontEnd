@@ -712,7 +712,7 @@ const Vehicles = (() => {
       const k = key(cx, cy, cz); (cells.get(k) || cells.set(k, []).get(k)).push({ p, i });
     }));
     const pts = raw.flatMap((r, i) => (r.SplineData?.length ? r.SplineData : [r.location0, r.location1]).filter(Boolean).map(p => ({ p, i })));
-    return { at(l) {
+    return { of: i => find(i), at(l) {
       let best = null, bd = 3000;   // 30 m
       for (const q of pts) { const d = Math.hypot(q.p.x - l.x, q.p.y - l.y, q.p.z - l.z); if (d < bd) { bd = d; best = q; } }
       return best ? find(best.i) : null;
@@ -770,7 +770,7 @@ const Vehicles = (() => {
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     if (ds.status === "fulfilled") dronePorts = fixNames(ds.value);
     if (ps.status === "fulfilled") paths = ps.value.map(p => ({ cart: /FactoryCart/i.test(p.ClassName), pts: p.PathPoints || [] }));
-    if (rl.status === "fulfilled") { rails = rl.value.map(r => ({ pts: r.SplineData?.length ? r.SplineData : [r.location0, r.location1].filter(Boolean) })); railNet = buildRailNet(rl.value); }
+    if (rl.status === "fulfilled") { rails = rl.value.map((r, i) => ({ i, pts: r.SplineData?.length ? r.SplineData : [r.location0, r.location1].filter(Boolean) })); railNet = buildRailNet(rl.value); }
     if (vmap) renderLayerButtons();
     for (const listener of stationListeners) listener();
   }
@@ -830,7 +830,6 @@ const Vehicles = (() => {
       if (vmap.dragging) return;
       const r = canvas.getBoundingClientRect(), hit = vehicleAt(e.clientX - r.left, e.clientY - r.top);
       setHover(hit ? hit.v.id : null);
-      if (hit) scrollRowIntoView(document.querySelector(`tr[data-id="${CSS.escape(hit.v.id)}"]`));
     });
     // what's under the cursor, for the legend (vehicles and stations are drawn by this tab, not as map points)
     vmap.opts.legendAt = (mx, my) => {
@@ -1012,7 +1011,8 @@ const Vehicles = (() => {
 
   // Roads, cart paths, train tracks, drone routes and stations, on any map (Vehicles and Overview).
   // on(key) says which layers are shown. focus (Vehicles only): stops = station names to leave out because they're
-  // drawn highlighted, drone = a drone is focused (other routes fade), link(l) = that drone's own route.
+  // drawn highlighted, drone = a drone is focused, link(l) = that drone's own route, fade = it's the followed vehicle (what's off its
+  // route dims: other stations, drone routes), rail = its track network (other track dims).
   function drawNetwork(mv, on, focus = {}) {
     const ctx = mv.ctx, view = mv.view;
     placedLabels = [];
@@ -1032,14 +1032,14 @@ const Vehicles = (() => {
     for (const p of shown) stroke(p.pts, p.cart ? PATH_COLOR.cart : PATH_COLOR.vehicle, pw);
     if (on("rails")) {   // two-tone so track reads differently from roads; casings first to avoid seams
       for (const r of rails) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
-      for (const r of rails) stroke(r.pts, "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
+      for (const r of rails) stroke(r.pts, focus.fade && focus.rail != null && railNet?.of(r.i) !== focus.rail ? "rgba(195,156,247,.2)" : "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
     }
     const isLink = focus.link || (() => false);
     if (on("droneRoutes") || focus.drone) {
       ctx.setLineDash([8 * k, 6 * k]);
       for (const l of droneLinks()) {
         if (isLink(l)) continue;
-        if (on("droneRoutes")) stroke(l, focus.drone ? "rgba(249,168,212,.2)" : "rgba(249,168,212,.75)", Math.max(1, w * k));
+        if (on("droneRoutes")) stroke(l, focus.drone && focus.fade ? "rgba(249,168,212,.2)" : "rgba(249,168,212,.75)", Math.max(1, w * k));
       }
       ctx.setLineDash([]);
       for (const l of droneLinks()) if (isLink(l)) {
@@ -1048,7 +1048,7 @@ const Vehicles = (() => {
       }
     }
     ctx.font = "11px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
-    const fade = !!focus.stops, skip = s => focus.stops && focus.stops.has(s.Name);
+    const fade = !!focus.stops && !!focus.fade, skip = s => focus.stops && focus.stops.has(s.Name);
     // each station type is its own layer; label priority when names collide: train, then truck, then drone
     if (on("trainStations")) for (const s of trainStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.train, "#e2d4fb", fade);
     if (on("truckStations")) for (const s of truckStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.truck, "#ffffff", fade);
@@ -1059,13 +1059,13 @@ const Vehicles = (() => {
   function draw(now) {
     if (followId && vmap.following?.id !== followId) followId = null;   // following stopped (Esc, Fit, Whole map, a player picked…): the row isn't followed any more
     if (followId && !vmap.dragging && !vmap.anim && vmap.following?.id !== followId) centerOn(followId, false);   // let a glide finish first
-    // focused vehicle (hovered row/marker or followed): its stops stand out, other stations fade;
+    // focused vehicle (hovered row/marker or followed): its stops stand out; for the followed one, what's off its route fades;
     // for drones the link between their two ports is drawn solid too
     const focusV = (hoverId || followId) && vehicles.find(v => v.id === (hoverId || followId));
     const focusStops = focusV && focusV.route && focusV.route.length ? new Set(focusV.route.map(w => w.name)) : null;
     const focusDrone = focusV && focusV.type === "Drone" ? focusV : null;
     const focusPorts = focusDrone ? focusStops : null;
-    drawNetwork(vmap, k => layers[k], { stops: focusStops, drone: !!focusDrone,
+    drawNetwork(vmap, k => layers[k], { stops: focusStops, drone: !!focusDrone, fade: !!focusV && focusV.id === followId, rail: focusV && focusV.rail ? railNet?.at(focusV.loc) : null,
       link: l => focusPorts && focusPorts.size === 2 && l.names.every(n => focusPorts.has(n)) });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
@@ -1091,7 +1091,7 @@ const Vehicles = (() => {
       if (!vmap.lgWants("vehicles", v.status)) continue;
       const m = motion.get(v.id); if (!m) continue;
       const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
-      ctx.globalAlpha = focus && !isF ? 0.35 : 1;
+      ctx.globalAlpha = 1;
       if (isF) {
         ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke();

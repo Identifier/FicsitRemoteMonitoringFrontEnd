@@ -222,7 +222,7 @@ const Power = (() => {
     if (side.names.length > 2) parts.push(`+${side.names.length - 2} more types`);
     return parts.length ? parts.map(esc).join("<br>") : `<span class="muted">nothing but wires</span>`;
   };
-  // map: ring the supply side blue and the controlled side orange, fade everything else
+  // map: ring the supply side blue and the controlled side orange; with the switch selected the rest of the map fades (see fade)
   function showSides(row) {
     sideShown = row;
     if (!row) { map.setEmphasis(selGen ? new Map([[selGen, "#fa9549"]]) : null); return; }   // a selected generator keeps its ring
@@ -809,7 +809,11 @@ const Power = (() => {
         { key: "gens", group: "Power", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
         { key: "use", group: "Power", label: "Consumers", color: "#8c94a1", size: 2.5, legend: "consumers", on: true },
       ],
-      fade: p => p.circuits ? !grid().all && !inGrid(p.circuits) : false,   // other grids fade
+      fade: p => {   // off the network in focus: another grid, or (a switch selected) neither side of it
+        if (!p.circuits) return false;
+        if (sideShown && selSw && sideShown.id === selSw) return !p.circuits.some(c => sideShown.feed.circuits.has(c) || sideShown.ctrl.circuits.has(c));
+        return !grid().all && !inGrid(p.circuits);
+      },
       fitTo: () => grid().all ? [] : map?.all(true).filter(p => p.circuits && inGrid(p.circuits)).map(p => p.ip),
       tooltip: p => { if (p.layer === "switches") { const r = switchRows().find(x => x.id === p.id); if (r) return switchPop(r); }
         return `<div class="row"><span>${esc(p.label)}</span></div>`; },
