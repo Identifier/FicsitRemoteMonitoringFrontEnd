@@ -1,5 +1,5 @@
 // The world map used by every tab: the in-game map image, pan/zoom, toggleable layers, hover tooltips,
-// "locate" (fly to a point) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
+// "locate" (fly to a point and pulse it) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
 // anything else (vehicle paths, rails, moving markers) through the draw() hook. Uses the page's WORLD/IMG/worldToImg/mapImg.
 "use strict";
 
