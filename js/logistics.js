@@ -12,7 +12,7 @@ function makeNetTab(kind) {
     try { return { ...d, ...JSON.parse(localStorage.getItem(P + ".ui") || "{}") }; } catch { return d; } })();
   const saveUi = () => { try { localStorage.setItem(P + ".ui", JSON.stringify(ui)); } catch {} };
   for (const k of ["open", "fill", "hl"]) if (!Array.isArray(ui[k])) ui[k] = [];
-  let table, stTable, map, picked = null, pickedSt = null, inited = false;
+  let table, stTable, map, picked = null, pickedSt = null, pickedPump = null, inited = false;
 
   const net = nid => Logistics.byId?.get(nid);
   const myNets = () => Logistics.networks.filter(n => n.kind === kind);
@@ -67,15 +67,15 @@ function makeNetTab(kind) {
   const linkedSt = () => new Set(picked ? net(picked)?.st || [] : []);
   const linkedNets = () => new Set(pickedSt ? netsOf(pickedSt).map(n => n.id) : []);
 
-  function emphasize() {   // on the map: the picked storage, or the picked network's storage, ringed; the rest fades
-    const ids = pickedSt ? [pickedSt] : picked ? [...linkedSt()] : [];
+  function emphasize() {   // on the map: the picked pump/storage, or the picked network's storage, ringed; the rest fades
+    const ids = pickedPump ? [pickedPump] : pickedSt ? [pickedSt] : picked ? [...linkedSt()] : [];
     map.setEmphasis(ids.length ? new Map(ids.map(x => [x, "#fa9549"])) : null);
   }
   // select a network (row click or map click) or clear the selection (same one again, or id null).
   function pick(nid, fromMap = false, zoom = false) {
     const n0 = nid && net(nid);
     if (n0 && n0.kind !== kind) return;   // a network of the other kind (can't happen: this map only draws its own)
-    picked = nid && (zoom || picked !== nid) ? nid : null; pickedSt = null;
+    picked = nid && (zoom || picked !== nid) ? nid : null; pickedSt = null; pickedPump = null;
     emphasize(); render();
     const n = picked && net(picked);
     if (n) $(id("Store")).scrollTop = 0;   // its storage is pinned to the top of the other table
@@ -85,7 +85,7 @@ function makeNetTab(kind) {
   }
   // same for a storage: single-click emphasizes it, double-click fits the map to it
   function pickStorage(sid, fromMap = false, zoom = false) {
-    pickedSt = sid && (zoom || pickedSt !== sid) ? sid : null; picked = null;
+    pickedSt = sid && (zoom || pickedSt !== sid) ? sid : null; picked = null; pickedPump = null;
     emphasize(); render();
     if (pickedSt) $(id("Nets")).scrollTop = 0;
     if (pickedSt) scrollRowIntoView($(id("Store")).querySelector(`tr[data-st="${CSS.escape(pickedSt)}"]`));
@@ -273,12 +273,12 @@ function makeNetTab(kind) {
       if (e.target.closest("[data-open]")) { table.setFilter("open", ui.open.length ? [] : ["Has open ends"]); return; }
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
-      const pu = e.target.closest("[data-pump]"); if (pu) { map.setEmphasis(new Map([[pu.dataset.pump, "#fa9549"]])); return; }
+      const pu = e.target.closest("[data-pump]"); if (pu) { pickedPump = pickedPump === pu.dataset.pump ? null : pu.dataset.pump; picked = null; pickedSt = null; emphasize(); return; }
       const tr = e.target.closest("tr[data-net]"); if (tr) { pick(tr.dataset.net); return; }
       const st = e.target.closest("tr[data-st]"); if (st) pickStorage(st.dataset.st);
     });
     root.addEventListener("dblclick", e => {
-      const pu = e.target.closest("[data-pump]"); if (pu) { map.setEmphasis(new Map([[pu.dataset.pump, "#fa9549"]])); map.fitEmphasis(); return; }
+      const pu = e.target.closest("[data-pump]"); if (pu) { pickedPump = pu.dataset.pump; picked = null; pickedSt = null; emphasize(); map.fitEmphasis(); return; }
       const tr = e.target.closest("tr[data-net]"); if (tr) { pick(tr.dataset.net, false, true); return; }
       const st = e.target.closest("tr[data-st]"); if (st) pickStorage(st.dataset.st, false, true);
     });
