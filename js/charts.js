@@ -457,7 +457,7 @@ class DataTable {
     if (selOffset != null) {
       let nextSel = this.body.querySelector("tr.sel");
       if (!nextSel && this.vRange) {
-        const i = sorted.findIndex(r => /\bsel\b/.test(this.rowAttrs(r)));
+        const i = sorted.findIndex(r => /class="(?:[^"]*\s)?sel[\s"]/.test(this.rowAttrs(r)));
         if (i >= 0) {
           this.el.scrollTop = Math.max(0, this.table.tHead.offsetHeight + i * (this.rowH || 40) - selOffset);
           this.renderWindow(true);

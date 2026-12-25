@@ -685,8 +685,8 @@ const Power = (() => {
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
             <div class="card-body" id="wLayout"></div></section>
           <section class="card w-break"><div class="break-cols">
-            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
-            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
+            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · double-click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
+            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · double-click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
               <p class="warn-text small" id="wUnpowered"></p></div></div></section>
           </div>
         </div>
@@ -783,6 +783,11 @@ const Power = (() => {
       for (const tr of $("wUnits").querySelectorAll("tr[data-gid], tr[data-sw]"))
         tr.classList.toggle("sel", (tr.dataset.gid || tr.dataset.sw) === (selGen || selSw));
     };
+    // hover emphasis (layout chips, breakdown bars) ends back at the selection: the selected generator's ring, or a selected switch's sides
+    const restoreSel = () => {
+      if (selGen) map.setEmphasis(new Map([[selGen, "#fa9549"]]));
+      else { map.setEmphasis(null); showSides(selSw ? switchRows().find(r => r.id === selSw) : null); }
+    };
     // select in Generators & switches; zoom only on double-click
     const selectUnit = (id, kind, { zoom = false } = {}) => {
       if (kind === "sw") {
@@ -838,6 +843,7 @@ const Power = (() => {
     $("wUnits").addEventListener("mouseleave", () => { hideCargoPop(); map.highlight(null); showSides(selSw ? swRow(selSw) : null); });
     $("wUnits").addEventListener("click", e => {
       const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
+      if (e.detail > 1) return;   // 2nd click of a double-click: the dblclick handler takes over
       if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw");
       else selectUnit(tr.dataset.gid, "gen");
     });
@@ -861,7 +867,7 @@ const Power = (() => {
     let layHover = null;
     const clearLayHover = () => {
       if (!layHover) return;
-      layHover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+      layHover = null; restoreSel();
     };
     $("wLayout").addEventListener("mouseover", e => {
       const el = e.target.closest("[data-lay]");
@@ -882,7 +888,7 @@ const Power = (() => {
       let hover = null;
       const clear = () => {
         if (!hover) return;
-        hover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+        hover = null; restoreSel();
       };
       el.addEventListener("mouseover", e => {
         const row = e.target.closest(".hb[data-key]");
