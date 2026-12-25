@@ -1382,7 +1382,7 @@ class MapView {
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
     const bright = [];
     const emph = [], top = [];
-    const dim = this.emphasis ? 0.25 : 1;   // others fade only behind a selection, never for a plain hover
+    // emphasis only rings points; fading is for a tab's own network focus (opts.fade, e.g. the selected power grid)
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
@@ -1393,7 +1393,7 @@ class MapView {
         if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || "#fa9549", true]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
         if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis.get(p.id), false]); continue; }
-        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : dim);
+        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : 1);
       }
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for
