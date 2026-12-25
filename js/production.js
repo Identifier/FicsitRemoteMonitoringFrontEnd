@@ -563,7 +563,18 @@ const Production = (() => {
       const tr = e.target.closest("tr[data-item]");
       if (tr) focus(tr.dataset.item);
       const mr = e.target.closest("tr[data-mid]");
-      if (mr) { selMachine = mr.dataset.mid; map.locate(selMachine); for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel"); mr.classList.add("sel"); }
+      if (mr) {
+        selMachine = selMachine === mr.dataset.mid ? null : mr.dataset.mid;
+        map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]]) : null);
+        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
+        if (selMachine) mr.classList.add("sel");
+      }
+    });
+    root.addEventListener("dblclick", e => {
+      const mr = e.target.closest("tr[data-mid]");
+      if (mr) { selMachine = mr.dataset.mid; map.setEmphasis(new Map([[selMachine, "#fa9549"]])); map.fitEmphasis(); return; }
+      const tr = e.target.closest("tr[data-item]");
+      if (tr) { if (selected !== tr.dataset.item) focus(tr.dataset.item); map.fitEmphasis(); }
     });
     // hover a machine: its inventories
     $("pMachines").addEventListener("mousemove", e => {

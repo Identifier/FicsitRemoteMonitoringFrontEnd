@@ -173,10 +173,10 @@ const SinkTab = (() => {
     for (const f of r.feeds) em.set(f.src, SINK_COLOR);
     map.setEmphasis(em);
   }
-  function pick(id) {
-    sel = sel === id ? null : id;
+  function pick(id, zoom = false) {
+    sel = !zoom && sel === id ? null : id;
     render(); emphasize();
-    if (sel) map.fitEmphasis(); else map.fit();
+    if (zoom && sel) map.fitEmphasis();
   }
 
   function init() {
@@ -236,6 +236,7 @@ const SinkTab = (() => {
       onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
     });
     $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink); });
+    $("skSinks").addEventListener("dblclick", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink, true); });
     $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
     $("skSinks").addEventListener("mouseleave", () => map.highlight(null));
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());

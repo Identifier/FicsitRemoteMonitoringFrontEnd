@@ -783,20 +783,21 @@ const Power = (() => {
       for (const tr of $("wUnits").querySelectorAll("tr[data-gid], tr[data-sw]"))
         tr.classList.toggle("sel", (tr.dataset.gid || tr.dataset.sw) === (selGen || selSw));
     };
-    // select in Generators & switches; zoom only when the click came from the table (map click just selects)
+    // select in Generators & switches; zoom only on double-click
     const selectUnit = (id, kind, { zoom = false } = {}) => {
       if (kind === "sw") {
-        selSw = selSw === id ? null : id; selGen = null;
+        selSw = !zoom && selSw === id ? null : id; selGen = null;
         paintUnitSel();
         if (selSw) {
           showSides(swRow(selSw));
           scrollRowIntoView($("wUnits").querySelector(`tr[data-sw="${CSS.escape(id)}"]`));
-          if (zoom) map.locate(selSw);   // zoom to the switch itself (not its whole feed/ctrl sides)
-        } else { showSides(null); if (zoom) map.fit(); }
+          if (zoom) map.fitEmphasis();
+        } else { showSides(null); }
       } else {
-        selGen = id; selSw = null; showSides(null); paintUnitSel();
-        scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(id)}"]`));
-        if (zoom) map.locate(selGen);
+        selGen = !zoom && selGen === id ? null : id; selSw = null; showSides(null); paintUnitSel();
+        map.setEmphasis(selGen ? new Map([[selGen, "#fa9549"]]) : null);
+        if (selGen) scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(id)}"]`));
+        if (zoom && selGen) map.fitEmphasis();
       }
     };
     map = new MapView($("wMap"), {
@@ -837,6 +838,11 @@ const Power = (() => {
     $("wUnits").addEventListener("mouseleave", () => { hideCargoPop(); map.highlight(null); showSides(selSw ? swRow(selSw) : null); });
     $("wUnits").addEventListener("click", e => {
       const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
+      if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw");
+      else selectUnit(tr.dataset.gid, "gen");
+    });
+    $("wUnits").addEventListener("dblclick", e => {
+      const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
       if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw", { zoom: true });
       else selectUnit(tr.dataset.gid, "gen", { zoom: true });
     });
@@ -866,9 +872,12 @@ const Power = (() => {
     $("wLayout").addEventListener("mouseleave", clearLayHover);
     onPress($("wLayout"), "[data-lay]", el => {
       if (el !== layHover) { layHover = el; emphasizeLayout(el); }
-      map.fitEmphasis();
     });
-    // Generation / Consumption bars → map emphasis; click fits the map to them
+    $("wLayout").addEventListener("dblclick", e => {
+      const el = e.target.closest("[data-lay]"); if (!el) return;
+      layHover = el; emphasizeLayout(el); map.fitEmphasis();
+    });
+    // Generation / Consumption bars → map emphasis; double-click fits the map to them
     const bindBreakdown = (el, kind) => {
       let hover = null;
       const clear = () => {
@@ -884,7 +893,10 @@ const Power = (() => {
       el.addEventListener("mouseleave", clear);
       onPress(el, ".hb[data-key]", row => {
         if (row !== hover) { hover = row; emphasizeBreakdown(kind, row.dataset.key); }
-        map.fitEmphasis();
+      });
+      el.addEventListener("dblclick", e => {
+        const row = e.target.closest(".hb[data-key]"); if (!row) return;
+        hover = row; emphasizeBreakdown(kind, row.dataset.key); map.fitEmphasis();
       });
     };
     bindBreakdown($("wGen"), "gen");
