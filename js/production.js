@@ -391,14 +391,13 @@ const Production = (() => {
     renderDetail();
   }
 
-  // clicking an item row selects it (details, history) and highlights its machines; clicking it again clears
-  // all of that, including the row's own highlight, and the map zooms back out to every machine shown
+  // clicking an item row selects it (details, history) and highlights its machines; double-click fits the map
   function focus(name) {
     const off = selected === name;
     selected = focusItem = off ? "" : name;
     selMachine = null;
     render(); pollHistory();
-    if (off) map.fit(); else { map.fitEmphasis(); $("pMachines").scrollTop = 0; }
+    if (!off) $("pMachines").scrollTop = 0;
   }
   function unfocus() { if (selected) focus(selected); }
 
