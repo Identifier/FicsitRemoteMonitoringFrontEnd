@@ -1483,7 +1483,7 @@ class MapView {
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
     const bright = [];
     const emph = [], top = [];
-    const dim = this.emphasis ? 0.25 : this.hoverId != null ? 0.6 : 1;   // others fade hard behind a selection, lightly behind a plain hover
+    const dim = this.emphasis ? 0.25 : 1;   // others fade only behind a selection, never for a plain hover
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
