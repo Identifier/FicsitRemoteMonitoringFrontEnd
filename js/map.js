@@ -1,5 +1,5 @@
 // The world map used by every tab: the in-game map image, pan/zoom, toggleable layers, hover tooltips,
-// "locate" (fly to a point and pulse it) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
+// "locate" (fly to a point) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
 // anything else (vehicle paths, rails, moving markers) through the draw() hook. Uses the page's WORLD/IMG/worldToImg/mapImg.
 "use strict";
 
@@ -76,6 +76,7 @@ const Pop = {
  *   onFollow(id)                    the map started following a point (a tab that keeps something centred itself should stop)
  *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
+ *   fade(point|wire) -> bool        draws what isn't on the network the tab is focused on faintly (selected power grid, belt network, sink…)
  *   dim                             darkening over the map image (0-1)
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
@@ -821,7 +822,7 @@ class MapView {
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
-    this.points = {}; this.hoverId = null; this.focus = null; this.fitted = false;
+    this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
     // remembered on/off per map (".v3": the defaults changed when every map got every layer, so start over once)
     this.storeKey = opts.storeKey + ".v3";
@@ -1326,7 +1327,7 @@ class MapView {
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
   }
-  // emphasis: Map id -> ring colour; those points stand out and everything else fades (null clears it)
+  // emphasis: Map id -> ring colour; those points get a ring (null clears it). Fading is separate: a tab's opts.fade, for a network it's focused on
   setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
   fitEmphasis() {
     const ids = this.emphasis || (this.hoverId != null ? new Map([[this.hoverId, "#fa9549"]]) : null);
