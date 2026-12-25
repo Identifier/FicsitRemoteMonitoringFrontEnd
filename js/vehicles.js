@@ -850,10 +850,8 @@ const Vehicles = (() => {
   }
   const toScreen = p => vmap.toScreen(p);
 
-  // the map only repaints continuously while something on it moves: a vehicle gliding to its latest position, or the
-  // pulsing rings round a focused vehicle and its stops
+  // the map only repaints continuously while a vehicle is gliding to its latest position
   function mapMoving() {
-    if (hoverId || followId) return true;
     const now = performance.now();
     for (const m of motion.values())
       if (now - m.t0 < POLL_MS && (Math.abs(m.tx - m.fx) + Math.abs(m.ty - m.fy) > 0.01 || Math.abs(m.trot - m.frot) > 0.1)) return true;
@@ -991,14 +989,10 @@ const Vehicles = (() => {
     placedLabels.push(b); return true;
   }
 
-  // a focused vehicle's stops: pulsing rings + always-on labels (stop number or Home/Paired, "→ next")
-  const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
-  function drawStopHighlight(st, color, tag, isNext, now) {
+  // a focused vehicle's stops: static highlight ring + always-on labels (stop number or Home/Paired, "→ next")
+  function drawStopHighlight(st, color, tag, isNext) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
-    const pulse = (now % 1400) / 1400;
-    ctx.strokeStyle = hexA(color, 0.9 * (1 - pulse)); ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 12 + pulse * 20, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = isNext ? 3 : 2;
+    ctx.strokeStyle = color; ctx.lineWidth = isNext ? 3 : 2.5;
     ctx.beginPath(); ctx.rect(p.x - 10, p.y - 10, 20, 20); ctx.stroke();
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013";
     ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
@@ -1099,10 +1093,7 @@ const Vehicles = (() => {
       const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
       ctx.globalAlpha = focus && !isF ? 0.35 : 1;
       if (isF) {
-        const pulse = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - pulse})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 14 + pulse * 22, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = "#fa9549";
+        ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke();
       }
       drawMarker(v, p, c.rot, isF);
