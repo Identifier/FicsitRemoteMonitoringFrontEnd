@@ -423,10 +423,12 @@ class DataTable {
   }
   render(rows) {
     this.rows = rows;
+    const rowKey = tr => tr && [...tr.attributes].filter(a => a.name.startsWith("data-")).map(a => `${a.name}=${a.value}`).join("|");
     const elRect = this.el.getBoundingClientRect();
     const prevSel = this.body.querySelector("tr.sel");
+    const prevSelKey = rowKey(prevSel);
     const prevSelRect = prevSel && prevSel.getBoundingClientRect();
-    const selOffset = prevSelRect && prevSelRect.bottom > elRect.top && prevSelRect.top < elRect.bottom ? prevSelRect.top - elRect.top : null;
+    const selOffset = prevSelKey && prevSelRect && prevSelRect.bottom > elRect.top && prevSelRect.top < elRect.bottom ? prevSelRect.top - elRect.top : null;
     const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
@@ -462,7 +464,7 @@ class DataTable {
           nextSel = this.body.querySelector("tr.sel");
         }
       }
-      if (nextSel) {
+      if (nextSel && rowKey(nextSel) === prevSelKey) {
         const curOffset = nextSel.getBoundingClientRect().top - this.el.getBoundingClientRect().top;
         if (Math.abs(curOffset - selOffset) > 1) this.el.scrollTop += curOffset - selOffset;
       }
