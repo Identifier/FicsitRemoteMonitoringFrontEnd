@@ -236,8 +236,8 @@ const SinkTab = (() => {
       onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
       onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
     });
-    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr && e.detail < 2) pick(tr.dataset.sink); });
-    $("skSinks").addEventListener("dblclick", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink, true); });
+    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr && e.detail < 2) Deferred.run(() => pick(tr.dataset.sink), tr.classList.contains("sel")); });
+    $("skSinks").addEventListener("dblclick", e => { Deferred.cancel(); const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink, true); });
     $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
     $("skSinks").addEventListener("mouseleave", () => map.highlight(null));
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());

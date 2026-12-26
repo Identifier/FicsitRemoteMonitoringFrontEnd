@@ -283,6 +283,14 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // Sort and widths are remembered under storeKey.
 // virtual: only the rows in (and near) view are in the page, with spacers for the rest — for tables of thousands of
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
+// Clicking the selected row clears it, but that click may be the first half of a double-click (select + fit), so the
+// clear waits out the double-click time; a dblclick handler calls cancel().
+const Deferred = {
+  t: null,
+  cancel() { clearTimeout(this.t); this.t = null; },
+  run(fn, wait) { this.cancel(); if (wait) this.t = setTimeout(() => { this.t = null; fn(); }, 300); else fn(); },
+};
+
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false } = {}) {
     Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual });

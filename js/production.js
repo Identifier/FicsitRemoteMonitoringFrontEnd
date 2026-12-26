@@ -400,6 +400,13 @@ const Production = (() => {
     if (!off) $("pMachines").scrollTop = 0;
   }
   function unfocus() { if (selected) focus(selected); }
+  // one selection across the panes: picking a machine clears the Items selection (and its machines' highlight)
+  function selectMachine(id, reveal = false) {
+    selMachine = selMachine === id ? null : id;
+    if (selMachine && selected) { selected = ""; focusItem = null; pollHistory(); }
+    render();
+    if (selMachine && reveal) machineTable.reveal(r => r.id === selMachine);
+  }
 
   // machine hover: a clear title (building, recipe, status) and labelled rows. Extractors also say what they took out
   // lately (server.py averages each one over the last 10 / 60 minutes), the most they can at this clock, what's unused,
@@ -550,14 +557,7 @@ const Production = (() => {
       layers: [...GAME_BUILDINGS, "Other"].map(b => ({ key: "b:" + b, group: "Machines", label: b, color: "var(--ok)", size: 4, legend: "machines", swatchHtml: b === "Other" ? "" : icon(b, "icon sm") })),
       tooltip: p => { const m = machines.find(x => x.id === p.id); return m ? machinePop(m) : ""; },
       onHover: p => hl(p && p.id),
-      onClick: p => {
-        if (!p) return;
-        selMachine = selMachine === p.id ? null : p.id;
-        emphasize();
-        if (selMachine) machineTable.reveal(r => r.id === selMachine);
-        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
-        if (selMachine) $("pMachines").querySelector(`tr[data-mid="${CSS.escape(selMachine)}"]`)?.classList.add("sel");
-      },
+      onClick: p => { if (p) selectMachine(p.id, true); },
     });
 
     $("pSearch").addEventListener("input", e => { ui.q = e.target.value; saveUi(); render(); });
@@ -575,22 +575,15 @@ const Production = (() => {
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
       if (e.target.closest("#pUnfocus")) { unfocus(); return; }
       const tr = e.target.closest("tr[data-item]");
-      if (tr && e.detail < 2) focus(tr.dataset.item);
+      if (tr && e.detail < 2) Deferred.run(() => focus(tr.dataset.item), tr.classList.contains("sel"));
       const mr = e.target.closest("tr[data-mid]");
-      if (mr && e.detail < 2) {
-        selMachine = selMachine === mr.dataset.mid ? null : mr.dataset.mid;
-        emphasize();
-        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
-        if (selMachine) mr.classList.add("sel");
-      }
+      if (mr && e.detail < 2) Deferred.run(() => selectMachine(mr.dataset.mid), mr.classList.contains("sel"));
     });
     root.addEventListener("dblclick", e => {
       const mr = e.target.closest("tr[data-mid]");
+      Deferred.cancel();   // a pending "clear the selected row" belongs to this double-click
       if (mr) {
-        selMachine = mr.dataset.mid;
-        emphasize();
-        for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel");
-        mr.classList.add("sel");
+        if (selMachine !== mr.dataset.mid) selectMachine(mr.dataset.mid);
         map.fitEmphasis();
         return;
       }

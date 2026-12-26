@@ -275,10 +275,11 @@ function makeNetTab(kind) {
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
       const pu = e.target.closest("[data-pump]"); if (pu) { if (e.detail > 1) return; pickedPump = pickedPump === pu.dataset.pump ? null : pu.dataset.pump; picked = null; pickedSt = null; emphasize(); return; }
-      const tr = e.target.closest("tr[data-net]"); if (tr) { if (e.detail < 2) pick(tr.dataset.net); return; }
-      const st = e.target.closest("tr[data-st]"); if (st && e.detail < 2) pickStorage(st.dataset.st);
+      const tr = e.target.closest("tr[data-net]"); if (tr) { if (e.detail < 2) Deferred.run(() => pick(tr.dataset.net), tr.classList.contains("sel")); return; }
+      const st = e.target.closest("tr[data-st]"); if (st && e.detail < 2) Deferred.run(() => pickStorage(st.dataset.st), st.classList.contains("sel"));
     });
     root.addEventListener("dblclick", e => {
+      Deferred.cancel();
       const pu = e.target.closest("[data-pump]"); if (pu) { pickedPump = pu.dataset.pump; picked = null; pickedSt = null; emphasize(); map.fitEmphasis(); return; }
       const tr = e.target.closest("tr[data-net]"); if (tr) { pick(tr.dataset.net, false, true); return; }
       const st = e.target.closest("tr[data-st]"); if (st) pickStorage(st.dataset.st, false, true);
