@@ -845,10 +845,10 @@ const Power = (() => {
     $("wUnits").addEventListener("click", e => {
       const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
       if (e.detail > 1) return;   // 2nd click of a double-click: the dblclick handler takes over
-      if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw");
-      else selectUnit(tr.dataset.gid, "gen");
+      Deferred.run(() => tr.dataset.sw ? selectUnit(tr.dataset.sw, "sw") : selectUnit(tr.dataset.gid, "gen"), tr.classList.contains("sel"));
     });
     $("wUnits").addEventListener("dblclick", e => {
+      Deferred.cancel();
       const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
       if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw", { zoom: true });
       else selectUnit(tr.dataset.gid, "gen", { zoom: true });
