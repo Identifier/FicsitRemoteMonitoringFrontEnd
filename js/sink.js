@@ -173,10 +173,10 @@ const SinkTab = (() => {
     for (const f of r.feeds) em.set(f.src, SINK_COLOR);
     map.setEmphasis(em);
   }
-  function pick(id) {
-    sel = sel === id ? null : id;
+  function pick(id, zoom = false) {
+    sel = !zoom && sel === id ? null : id;
     render(); emphasize();
-    if (sel) map.fitEmphasis(); else map.fit();
+    if (zoom && sel) map.fitEmphasis();
   }
 
   function init() {
@@ -232,10 +232,12 @@ const SinkTab = (() => {
         { key: "sinks", group: "Sinks", label: "AWESOME Sinks", color: SINK_COLOR, size: 6.5, shape: "drain", legend: "sinks" },
         { key: "feeds", group: "Sinks", label: "Machines feeding them", color: FEED_COLOR, size: 3.2 },
       ],
+      fade: p => !!sel && (p.layer === "sinks" ? p.id !== sel : p.layer === "feeds" ? !p.sinks?.has(sel) : false),   // off the selected sink's feed chain
       onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
       onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
     });
-    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink); });
+    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr && e.detail < 2) Deferred.run(() => pick(tr.dataset.sink), tr.classList.contains("sel")); });
+    $("skSinks").addEventListener("dblclick", e => { Deferred.cancel(); const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink, true); });
     $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
     $("skSinks").addEventListener("mouseleave", () => map.highlight(null));
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());

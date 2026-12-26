@@ -96,6 +96,7 @@ const Pop = {
  *   onFollow(id)                    the map started following a point (a tab that keeps something centred itself should stop)
  *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
+ *   fade(point|wire) -> bool        draws what isn't on the network the tab is focused on faintly (selected power grid, belt network, sink…)
  *   dim                             darkening over the map image (0-1)
  * })
  * setPoints(layerKey, [{ id, x, y, color?, label?, ... }]) — world coordinates (Unreal cm)
@@ -876,7 +877,7 @@ class MapView {
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
     for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
-    this.points = {}; this.hoverId = null; this.focus = null; this.fitted = false;
+    this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
     // remembered on/off per map (".v3": the defaults changed when every map got every layer, so start over once)
     this.storeKey = opts.storeKey + ".v3";
@@ -1366,21 +1367,17 @@ class MapView {
     if (p.layer === "players") { this.plId = p.id; this.plAt = performance.now(); }
     this.playerButton();
   }
-  // fly to a point and pulse it for a few seconds (turns its layer on if needed); follow: and then stay on it as it moves
+  // fly to a point (turns its layer on if needed); follow: and then stay on it as it moves
   locate(id, follow) {
     const p = this.find(id); if (!p) return;
     const l = this.layers.find(x => x.key === p.layer); if (!l.on) { l.on = true; this.renderButtons(); }
     const r = this.canvas.getBoundingClientRect(), s = Math.max(1, this.view.s);
-    if (follow && r.width) this.following = this.startFollow(p, r, s);
+    if (follow && r.width) { this.following = this.startFollow(p, r, s); this.draw(); }
     else this.goTo({ s, ox: r.width / 2 - p.ip.x * s, oy: r.height / 2 - p.ip.y * s }, true);
-    this.focus = { id, until: performance.now() + 4000 };
-    const tick = () => { this.draw(); if (this.focus && performance.now() < this.focus.until) requestAnimationFrame(tick); else { this.focus = null; this.draw(); } };
-    requestAnimationFrame(tick);
     this.canvas.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   // following: every paint puts the point at the centre of the view (stepFollow), starting with a short glide there
   startFollow(p, r, s1) {
-    const v = this.view;
     this.anim = null;
     if (this.opts.onFollow) this.opts.onFollow(p.id);
     return { id: p.id, layer: p.layer, glide: this.newGlide(r, s1) };
@@ -1411,10 +1408,12 @@ class MapView {
     const tip = p.tip ? p.tip() : this.opts.tooltip ? this.opts.tooltip(p) : p.label && `<div class="row"><span>${esc(p.label)}</span></div>`;
     if (tip) { showPopAt(tip, this.tipAt.x, this.tipAt.y); if (this.goalNow()) this.popClear(this.tipAt.x, this.tipAt.y); }
   }
-  // emphasis: Map id -> ring colour; those points stand out and everything else fades (null clears it)
+  // emphasis: Map id -> ring colour; those points get a ring (null clears it). Fading is separate: a tab's opts.fade, for a network it's focused on
   setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
   fitEmphasis() {
-    const pts = this.all(true).filter(p => this.emphasis?.has(p.id)).map(p => p.ip);
+    const ids = this.emphasis || (this.hoverId != null ? new Map([[this.hoverId, "#fa9549"]]) : null);
+    if (!ids) return;
+    const pts = this.all(true).filter(p => ids.has(p.id)).map(p => p.ip);
     if (pts.length) this.fitBox(pts, 50, true);
   }
   toScreen(ip) { return { x: ip.x * this.view.s + this.view.ox, y: ip.y * this.view.s + this.view.oy }; }
@@ -1484,7 +1483,8 @@ class MapView {
     }
     const lgHit = (p, l) => lf.keys ? lf.keys.has(l.key) : l.legend === lf.set && (lf.st == null || this.pointSel(p)?.st === lf.st);
     const bright = [];
-    const marked = [], emph = [], top = [];
+    const emph = [], top = [];
+    // emphasis only rings points; fading is for a tab's own network focus (opts.fade, e.g. the selected power grid)
     for (const l of this.layers) {
       if (!l.on) continue;
       if (l.top) { for (const p of this.points[l.key] || []) if (!lf || lgHit(p, l)) top.push([p, this.toScreen(p.ip), l, Math.max(l.size, this.radius(l))]); continue; }   // never shrink below its size
@@ -1492,29 +1492,18 @@ class MapView {
       for (const p of this.points[l.key] || []) {
         const s = this.toScreen(p.ip);
         if (s.x < -10 || s.y < -10 || s.x > r.width + 10 || s.y > r.height + 10) continue;
-        if (p.id === this.hoverId || (this.focus && p.id === this.focus.id)) { marked.push([p, s, l, rad]); continue; }
+        if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || "#fa9549", true]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
-        if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad]); continue; }
-        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : this.emphasis ? 0.25 : this.hoverId || this.focus ? 0.6 : 1);
+        if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis.get(p.id), false]); continue; }
+        this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : 1);
       }
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for
-    for (const [p, s, l, rad] of emph) {   // emphasised points: full colour with a coloured ring, above the faded rest
-      ctx.strokeStyle = cssColor(this.emphasis.get(p.id)); ctx.lineWidth = 2.5;
+    for (const [p, s, l, rad, col, isHover] of emph) {   // emphasised points: full colour with a coloured ring, above the faded rest
+      ctx.strokeStyle = cssColor(col); ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, rad + 4, 0, Math.PI * 2); ctx.stroke();
       this.mark(p, s, l, rad, 1);
-    }
-    for (const [p, s, l, rad] of marked) {   // highlighted on top, with a ring + label
-      const now = performance.now();
-      if (this.focus && p.id === this.focus.id) {
-        const t = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - t})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(s.x, s.y, 10 + t * 24, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.strokeStyle = "#fa9549"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(s.x, s.y, rad + 6, 0, Math.PI * 2); ctx.stroke();
-      this.mark(p, s, l, rad + 1.5, 1);
-      if (p.label) {
+      if (isHover && p.label) {
         ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
         const w = ctx.measureText(p.label).width;
         ctx.fillStyle = "rgba(13,16,19,.92)"; ctx.fillRect(s.x + rad + 10, s.y - 10, w + 12, 20);

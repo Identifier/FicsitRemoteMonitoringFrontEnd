@@ -283,6 +283,14 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // Sort and widths are remembered under storeKey.
 // virtual: only the rows in (and near) view are in the page, with spacers for the rest — for tables of thousands of
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
+// Clicking the selected row clears it, but that click may be the first half of a double-click (select + fit), so the
+// clear waits out the double-click time; a dblclick handler calls cancel().
+const Deferred = {
+  t: null,
+  cancel() { clearTimeout(this.t); this.t = null; },
+  run(fn, wait) { this.cancel(); if (wait) this.t = setTimeout(() => { this.t = null; fn(); }, 300); else fn(); },
+};
+
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false } = {}) {
     Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual });
@@ -423,6 +431,12 @@ class DataTable {
   }
   render(rows) {
     this.rows = rows;
+    const rowKey = tr => tr && [...tr.attributes].filter(a => a.name.startsWith("data-")).map(a => `${a.name}=${a.value}`).join("|");
+    const elRect = this.el.getBoundingClientRect();
+    const prevSel = this.body.querySelector("tr.sel");
+    const prevSelKey = rowKey(prevSel);
+    const prevSelRect = prevSel && prevSel.getBoundingClientRect();
+    const selOffset = prevSelKey && prevSelRect && prevSelRect.bottom > elRect.top && prevSelRect.top < elRect.bottom ? prevSelRect.top - elRect.top : null;
     const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
@@ -448,6 +462,21 @@ class DataTable {
       this.applyWidths();
       this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
     } else if (this.measured) this.applyWidths();
+    if (selOffset != null) {
+      let nextSel = this.body.querySelector("tr.sel");
+      if (!nextSel && this.vRange) {
+        const i = sorted.findIndex(r => /class="(?:[^"]*\s)?sel[\s"]/.test(this.rowAttrs(r)));
+        if (i >= 0) {
+          this.el.scrollTop = Math.max(0, this.table.tHead.offsetHeight + i * (this.rowH || 40) - selOffset);
+          this.renderWindow(true);
+          nextSel = this.body.querySelector("tr.sel");
+        }
+      }
+      if (nextSel && rowKey(nextSel) === prevSelKey) {
+        const curOffset = nextSel.getBoundingClientRect().top - this.el.getBoundingClientRect().top;
+        if (Math.abs(curOffset - selOffset) > 1) this.el.scrollTop += curOffset - selOffset;
+      }
+    }
     if (this.pickers) for (const p of this.pickers) p.refresh();
   }
 }

@@ -248,7 +248,7 @@ const Production = (() => {
                                    run: on => { machineTable.sort = on ? { key: "status", dir: 1 } : { key, dir }; } });
   const TILE_ACTS = {
     // "Machines" is a reset, so it's never shown as active
-    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; ui.mode = "all"; pollHistory(); } },
+    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; selMachine = null; ui.mode = "all"; pollHistory(); } },
     production: bldAct(false), extractors: bldAct(true),
     working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
@@ -356,6 +356,12 @@ const Production = (() => {
       ${recipeList(it.name)}`;
   }
 
+  function emphasize() {
+    const vm = machineTable?.filtered || [];
+    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]])
+      : focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+  }
+
   function render() {
     if (!loaded) return;
     renderTiles(); renderChips();
@@ -381,19 +387,26 @@ const Production = (() => {
     const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
     map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
       () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); map.fit(); });
-    map.setEmphasis(focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+    emphasize();
     renderDetail();
   }
 
-  // clicking an item row selects it (details, history) and highlights its machines; clicking it again clears
-  // all of that, including the row's own highlight, and the map zooms back out to every machine shown
+  // clicking an item row selects it (details, history) and highlights its machines; double-click fits the map
   function focus(name) {
     const off = selected === name;
     selected = focusItem = off ? "" : name;
+    selMachine = null;
     render(); pollHistory();
-    if (off) map.fit(); else { map.fitEmphasis(); $("pMachines").scrollTop = 0; }
+    if (!off) $("pMachines").scrollTop = 0;
   }
   function unfocus() { if (selected) focus(selected); }
+  // one selection across the panes: picking a machine clears the Items selection (and its machines' highlight)
+  function selectMachine(id, reveal = false) {
+    selMachine = selMachine === id ? null : id;
+    if (selMachine && selected) { selected = ""; focusItem = null; pollHistory(); }
+    render();
+    if (selMachine && reveal) machineTable.reveal(r => r.id === selMachine);
+  }
 
   // machine hover: a clear title (building, recipe, status) and labelled rows. Extractors also say what they took out
   // lately (server.py averages each one over the last 10 / 60 minutes), the most they can at this clock, what's unused,
@@ -543,7 +556,8 @@ const Production = (() => {
       world: { replaces: ["machines"], on: l => l.group === "Belts" || l.group === "Pipes" },   // its machines (per type) instead of the shared dots
       layers: [...GAME_BUILDINGS, "Other"].map(b => ({ key: "b:" + b, group: "Machines", label: b, color: "var(--ok)", size: 4, legend: "machines", swatchHtml: b === "Other" ? "" : icon(b, "icon sm") })),
       tooltip: p => { const m = machines.find(x => x.id === p.id); return m ? machinePop(m) : ""; },
-      onHover: p => { if (p) machineTable.reveal(r => r.id === p.id); hl(p && p.id); },
+      onHover: p => hl(p && p.id),
+      onClick: p => { if (p) selectMachine(p.id, true); },
     });
 
     $("pSearch").addEventListener("input", e => { ui.q = e.target.value; saveUi(); render(); });
@@ -561,9 +575,20 @@ const Production = (() => {
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
       if (e.target.closest("#pUnfocus")) { unfocus(); return; }
       const tr = e.target.closest("tr[data-item]");
-      if (tr) focus(tr.dataset.item);
+      if (tr && e.detail < 2) Deferred.run(() => focus(tr.dataset.item), tr.classList.contains("sel"));
       const mr = e.target.closest("tr[data-mid]");
-      if (mr) { selMachine = mr.dataset.mid; map.locate(selMachine); for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel"); mr.classList.add("sel"); }
+      if (mr && e.detail < 2) Deferred.run(() => selectMachine(mr.dataset.mid), mr.classList.contains("sel"));
+    });
+    root.addEventListener("dblclick", e => {
+      const mr = e.target.closest("tr[data-mid]");
+      Deferred.cancel();   // a pending "clear the selected row" belongs to this double-click
+      if (mr) {
+        if (selMachine !== mr.dataset.mid) selectMachine(mr.dataset.mid);
+        map.fitEmphasis();
+        return;
+      }
+      const tr = e.target.closest("tr[data-item]");
+      if (tr) { if (selected !== tr.dataset.item) focus(tr.dataset.item); map.fitEmphasis(); }
     });
     // hover a machine: its inventories
     $("pMachines").addEventListener("mousemove", e => {
