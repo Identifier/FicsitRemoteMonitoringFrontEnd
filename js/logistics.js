@@ -73,21 +73,21 @@ function makeNetTab(kind) {
   }
   // select a network (row click or map click) or clear the selection (same one again, or id null).
   function pick(nid, fromMap = false, zoom = false) {
+    Deferred.cancel();
     const n0 = nid && net(nid);
     if (n0 && n0.kind !== kind) return;   // a network of the other kind (can't happen: this map only draws its own)
     picked = nid && (zoom || picked !== nid) ? nid : null; pickedSt = null; pickedPump = null;
     emphasize(); render();
     const n = picked && net(picked);
-    if (n) $(id("Store")).scrollTop = 0;   // its storage is pinned to the top of the other table
     if (n) scrollRowIntoView($(id("Nets")).querySelector(`tr[data-net="${CSS.escape(n.id)}"]`));
     if (fromMap || !zoom) return;
     if (n) map.fitBox([worldToImg(n.box[0], n.box[1]), worldToImg(n.box[2], n.box[3])], 60, true);
   }
   // same for a storage: single-click emphasizes it, double-click fits the map to it
   function pickStorage(sid, fromMap = false, zoom = false) {
+    Deferred.cancel();
     pickedSt = sid && (zoom || pickedSt !== sid) ? sid : null; picked = null; pickedPump = null;
     emphasize(); render();
-    if (pickedSt) $(id("Nets")).scrollTop = 0;
     if (pickedSt) scrollRowIntoView($(id("Store")).querySelector(`tr[data-st="${CSS.escape(pickedSt)}"]`));
     if (fromMap || !zoom) return;
     if (pickedSt) map.fitEmphasis();
@@ -139,7 +139,7 @@ function makeNetTab(kind) {
       .sort((a, b) => (b.hl || 0) / (b.max || 1) - (a.hl || 0) / (a.max || 1) || b.flow - a.flow);
     $(id("Side")).innerHTML = pumps.map(p => { const f = p.max ? Math.min(1, (p.hl || 0) / p.max) : 0;
       const col = !p.on ? "var(--bad)" : PIPE_COLOR[1];   // past its design isn't a warning: a full, backed-up line reads its max too
-      return `<div class="hb click" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to show it on the map">
+      return `<div class="hb click${p.id === pickedPump ? " sel on" : ""}" data-pump="${esc(p.id)}" style="${p.id === pickedPump ? "outline:2px solid #fa9549;outline-offset:-2px" : ""}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to show it on the map">
         <div class="hb-label"><span class="with-icon">${icon(p.fluid || p.name, "icon sm")}${esc(p.name.replace("Pipeline Pump ", "Pump "))}</span></div>
         <div class="hb-track"><i style="width:${f * 100}%;background:${col}"></i></div>
         <div class="hb-val"><b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span></div></div>`; }).join("")
@@ -152,7 +152,11 @@ function makeNetTab(kind) {
     const nets = myNets(), list = myStorage();
     $(id("Tiles")).innerHTML = tiles(nets, list);
     under();
-    if (nets.length) table.render(nets);
+    if (picked && !nets.some(n => n.id === picked)) picked = null;
+    if (Storage.loaded && pickedSt && !list.some(s => s.id === pickedSt)) pickedSt = null;
+    if (Logistics.headlift && pickedPump && !Logistics.headlift.pumps.some(p => p.id === pickedPump)) pickedPump = null;
+    table.render(nets);
+    emphasize();
     if (Storage.loaded) stTable.render(list);
     $(id("Clear")).disabled = !table.hasFilters();
     $(id("Count")).textContent = `${table.filtered.length} of ${nets.length}` + (pickedSt ? ` · ${linkedNets().size} into the selected storage` : "");
@@ -214,7 +218,7 @@ function makeNetTab(kind) {
                   all: () => HL_VALUES.map(v => ({ value: v, label: `<i class="sw" style="background:${{ "Too high": "var(--bad)", "Near limit": "var(--warn)", OK: "var(--ok)" }[v]}"></i> ${v}` })), ord: true },
         cell: r => !Logistics.headlift ? `<span class="muted">?</span>` : r.hl === "bad" ? `<span class="bad-text">Too high</span>` : r.hl === "warn" ? `<span class="warn-text">Near limit</span>` : `<span class="muted">OK</span>` }]),
     ];
-    table = new DataTable($(id("Nets")), cols, { sortKey: "len", dir: -1, storeKey: P + ".sort", onFilter: () => { render(); map.fit(); },
+    table = new DataTable($(id("Nets")), cols, { sortKey: "len", dir: -1, storeKey: P + ".sort", selectedKey: () => picked, onFilter: () => render(),
          pin: r => pickedSt && linkedNets().has(r.id) ? 0 : 1,
          rowAttrs: r => `data-net="${esc(r.id)}" class="${r.id === picked ? "sel" : pickedSt && linkedNets().has(r.id) ? "link" : ""}"` });
     stTable = new DataTable($(id("Store")), [
@@ -239,8 +243,8 @@ function makeNetTab(kind) {
       { key: "links", label: BELT ? "Belts" : "Pipes", minW: 90, title: `${BELT ? "Belt" : "Pipe"} networks into or out of it`, val: r => netsOf(r.id).length,
         filter: { value: r => netsOf(r.id).length ? "Connected" : "Not connected", noun: "", all: () => ["Connected", "Not connected"].map(v => ({ value: v })), ord: true },
         cell: r => linkText(r) || `<span class="muted">none found</span>` },
-    ], { sortKey: "type", dir: 1, storeKey: P + ".st", empty: BELT ? "No storage found." : "No fluid buffers found.",
-         onFilter: () => { Storage.push(map); render(); map.fit(); },   // storage points are pushed to the map, not drawn live
+    ], { sortKey: "type", dir: 1, storeKey: P + ".st", selectedKey: () => pickedSt, empty: BELT ? "No storage found." : "No fluid buffers found.",
+         onFilter: () => { Storage.push(map); render(); },   // storage points are pushed to the map, not drawn live
          pin: r => picked && linkedSt().has(r.id) ? 0 : 1,
          rowAttrs: r => `data-st="${esc(r.id)}" class="${r.id === pickedSt ? "sel" : picked && linkedSt().has(r.id) ? "link" : ""}"` });
     map = new MapView($(id("Map")), {
@@ -251,7 +255,9 @@ function makeNetTab(kind) {
       storage: s => !mine(s) || stPasses(s),
       highlight: () => picked || (pickedSt ? [...linkedNets()] : null),
       fade: p => !!picked && ((p.storage != null && !linkedSt().has(p.storage)) || (p.pump != null && p.pump.n !== picked)),   // off the picked network
-      onNetClick: nid => { if (nid) pick(nid, true); else if (picked) pick(null, true); else if (pickedSt) pickStorage(null, true); },   // empty map = clear
+      onNetDoubleClick: nid => { if (nid) pick(nid, false, true); },
+      onDoubleClick: p => { if (p.storage) pickStorage(p.storage, false, true); else if (p.net && net(p.net)) pick(p.net, false, true); else if (p.pump?.n) pick(p.pump.n, false, true); },
+      onNetClick: nid => { if (nid) pick(nid, true); else if (picked) pick(null, true); else if (pickedSt) pickStorage(null, true); else if (pickedPump) { pickedPump = null; render(); } },   // empty map = clear
       onClick: p => { if (p.storage) pickStorage(p.storage, true); else if (p.net && net(p.net)) pick(p.net, true); else if (p.pump?.n) pick(p.pump.n, true); },
       onNetHover: nid => {   // map hover -> the row lights up (without scrolling the table)
         for (const tr of $(id("Nets")).querySelectorAll("tr.hl")) tr.classList.remove("hl");
@@ -274,13 +280,13 @@ function makeNetTab(kind) {
       if (e.target.closest("[data-open]")) { table.setFilter("open", ui.open.length ? [] : ["Has open ends"]); return; }
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
-      const pu = e.target.closest("[data-pump]"); if (pu) { if (e.detail > 1) return; pickedPump = pickedPump === pu.dataset.pump ? null : pu.dataset.pump; picked = null; pickedSt = null; emphasize(); return; }
+      const pu = e.target.closest("[data-pump]"); if (pu) { if (e.detail > 1) return; const pid = pu.dataset.pump; Deferred.run(() => { pickedPump = pickedPump === pid ? null : pid; picked = null; pickedSt = null; render(); }, pickedPump === pid); return; }
       const tr = e.target.closest("tr[data-net]"); if (tr) { if (e.detail < 2) Deferred.run(() => pick(tr.dataset.net), tr.classList.contains("sel")); return; }
       const st = e.target.closest("tr[data-st]"); if (st && e.detail < 2) Deferred.run(() => pickStorage(st.dataset.st), st.classList.contains("sel"));
     });
     root.addEventListener("dblclick", e => {
       Deferred.cancel();
-      const pu = e.target.closest("[data-pump]"); if (pu) { pickedPump = pu.dataset.pump; picked = null; pickedSt = null; emphasize(); map.fitEmphasis(); return; }
+      const pu = e.target.closest("[data-pump]"); if (pu) { pickedPump = pu.dataset.pump; picked = null; pickedSt = null; render(); map.fitEmphasis(); return; }
       const tr = e.target.closest("tr[data-net]"); if (tr) { pick(tr.dataset.net, false, true); return; }
       const st = e.target.closest("tr[data-st]"); if (st) pickStorage(st.dataset.st, false, true);
     });
@@ -293,7 +299,7 @@ function makeNetTab(kind) {
 
   return {
     show() { if (!inited) init(); Logistics.start(); Storage.start(); emphasize(); render(); },   // the connection dot follows the data fetches (getJSON)
-    hide() {},
+    hide() { Deferred.cancel(); map?.highlight(null); },
   };
 }
 const BeltsTab = makeNetTab("belt"), PipesTab = makeNetTab("pipe");

@@ -1,5 +1,5 @@
 // The world map used by every tab: map backgrounds, pan/zoom, toggleable layers, hover tooltips,
-// "locate" (fly to a point and pulse it) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
+// "locate" (fly to or follow a point) and the X/Y cursor readout. Point layers are drawn here; a tab can draw
 // anything else (vehicle paths, rails, moving markers) through the draw() hook. Uses the page's WORLD/IMG/worldToImg.
 "use strict";
 
@@ -88,13 +88,15 @@ const Pop = {
  *   layers: [{ key, label, color, on, shape: "dot"|"square"|"diamond"|"ring", size, swatch?: css for the button key,
  *              count?: () => n (for layers drawn by the tab instead of points) }],
  *   storeKey,                       localStorage key for which layers are on
- *   tooltip(point) -> html, onHover(point|null), onClick(point),
+ *   tooltip(point) -> html, onHover(point|null), onClick(point), onDoubleClick(point),
  *   draw(ctx, now, mapView)         extra drawing between the map image and the point layers
  *   animate() -> bool               repaint continuously (~30 fps) while it says something on the map is moving
  *   fitTo() -> [image points], fitLabel   what the Fit button frames (default: the visible point layers)
  *   onPan()                         the user dragged the map
  *   onFollow(id)                    the map started following a point (a tab that keeps something centred itself should stop)
- *   onSpot(mx, my) -> bool          a click on something the tab draws itself (not a point); true if it used the click
+ *   onSpot(mx, my, zoom) -> bool    activate custom drawing; zoom is true on double-click/double-tap
+ *   onNetDoubleClick(id|null)       frame the network under a double activation
+ *   onStopFollow()                  following ended; selection may remain
  *   extraTip(mx, my) -> html        hover popup for something drawn by draw() (canvas px), when no marker / belt is under the cursor
  *   fade(point|wire) -> bool        draws what isn't on the network the tab is focused on faintly (selected power grid, belt network, sink…)
  *   dim                             darkening over the map image (0-1)
@@ -939,25 +941,63 @@ class MapView {
     addEventListener("resize", () => this.closeTextureMenu());
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     let drag = null;
-    this.canvas.addEventListener("mousedown", e => { this.anim = null; drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false }; this.dragging = true; this.canvas.classList.add("dragging"); });
-    addEventListener("mouseup", e => {
-      if (drag && !drag.moved && e.target === this.canvas) {   // a click, not a pan
-        const cr = this.canvas.getBoundingClientRect(), mx = e.clientX - cr.left, my = e.clientY - cr.top;
-        const pl = this.followableAt(mx, my);   // a player arrow (or a vehicle arrow on maps that don't jump to Vehicles), where it's drawn right now
-        const hp = this.nearest(mx, my);   // the marker under the click, where it's drawn now
-        if (pl && (!hp || hp === pl || pl._d <= hp._d)) this.clickFollow(pl);   // unless another marker is nearer
-        else if (hp) { if (hp.id !== this.following?.id) this.stopFollow(); if (opts.onClick) opts.onClick(hp); }   // picking something else
-        else if (opts.onSpot && opts.onSpot(e.clientX - cr.left, e.clientY - cr.top)) { /* the tab used the click */ }
-        else if (opts.onNetClick) opts.onNetClick(this.hoverNet || null);   // a belt/pipe network, or empty map (null)
+    this.canvas.style.touchAction = "none";
+    const pointers = new Map();
+    let lastTap = null, pinch = null;
+    const stopPanFollow = () => { this.stopFollow(); opts.onPan?.(); };
+    this.canvas.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      this.canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.anim = null;
+      if (pointers.size > 1) {
+        lastTap = null; drag = null; stopPanFollow();
+        const [a, b] = [...pointers.values()], r = this.canvas.getBoundingClientRect();
+        const x = (a.x + b.x) / 2 - r.left, y = (a.y + b.y) / 2 - r.top;
+        pinch = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), s: this.view.s,
+                  x: (x - this.view.ox) / this.view.s, y: (y - this.view.oy) / this.view.s };
+      } else drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false };
+    });
+    this.canvas.addEventListener("pointermove", e => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pointers.size > 1) {
+        const [a, b] = [...pointers.values()], r = this.canvas.getBoundingClientRect();
+        const s = Math.min(8, Math.max(0.04, pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+        this.view.s = s; this.view.ox = (a.x + b.x) / 2 - r.left - pinch.x * s; this.view.oy = (a.y + b.y) / 2 - r.top - pinch.y * s;
+        this.dragging = true; this.draw(); return;
       }
-      drag = null; this.dragging = false; this.canvas.classList.remove("dragging");
-    });
-    addEventListener("mousemove", e => {
-      if (!drag) return;
+      if (!drag || drag.id !== e.pointerId) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { if (!drag.moved) { this.stopFollow(); if (opts.onPan) opts.onPan(); } drag.moved = true; }
-      this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.draw();
+      if (Math.abs(dx) + Math.abs(dy) > 3) {
+        if (!drag.moved) stopPanFollow();
+        drag.moved = this.dragging = true; lastTap = null;
+        this.canvas.classList.add("dragging");
+        this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.draw();
+      }
     });
+    const release = e => {
+      const tap = e.type === "pointerup" && drag && drag.id === e.pointerId && !drag.moved && !pinch;
+      pointers.delete(e.pointerId);
+      if (tap) {
+        const r = this.canvas.getBoundingClientRect(), now = performance.now();
+        const x = e.clientX - r.left, y = e.clientY - r.top;
+        if (x >= 0 && y >= 0 && x <= r.width && y <= r.height) {
+          const point = this.nearest(x, y), follow = this.followableAt(x, y);
+          const segment = !point && this.nearestSegment((x - this.view.ox) / this.view.s, (y - this.view.oy) / this.view.s);
+          const key = point ? "p:" + point.id : follow ? "f:" + follow.id : segment ? "n:" + segment.seg.n : opts.spotKey?.(x, y) || "empty";
+          const twice = lastTap && key === lastTap.key && now - lastTap.t < 500 && Math.hypot(x - lastTap.x, y - lastTap.y) < 16;
+          lastTap = twice ? null : { x, y, key, t: now };
+          this.activateAt(x, y, !!twice);
+        }
+      } else lastTap = null;
+      drag = null;
+      if (!pointers.size) { pinch = null; this.dragging = false; this.canvas.classList.remove("dragging"); }
+      if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+    };
+    this.canvas.addEventListener("pointerup", release);
+    this.canvas.addEventListener("pointercancel", release);
+    this.canvas.addEventListener("lostpointercapture", e => { if (pointers.has(e.pointerId)) release(e); });
     this.canvas.addEventListener("contextmenu", e => { e.preventDefault(); hideCargoPop(); MapCtx.open(this, e.clientX, e.clientY); });
     this.canvas.addEventListener("wheel", e => {
       this.anim = null;
@@ -1015,6 +1055,33 @@ class MapView {
       };
       requestAnimationFrame(loop);
     }
+  }
+  // Logical activation shared by mouse, pen and touch. Resolve networks at the actual tap, not a stale hover.
+  activateAt(mx, my, zoom = false) {
+    const opts = this.opts, pl = this.followableAt(mx, my), hp = this.nearest(mx, my);
+    if (zoom) Deferred.cancel();
+    if (pl && (!hp || hp === pl || pl._d <= hp._d)) {
+      if (zoom) this.locate(pl.id, true); else this.clickFollow(pl);
+      return;
+    }
+    if (hp) {
+      if (hp.id !== this.following?.id) this.stopFollow();
+      if (zoom) {
+        if (opts.onDoubleClick) opts.onDoubleClick(hp);
+        else { this.setEmphasis(new Map([[hp.id, "#fa9549"]])); this.fitEmphasis(); }
+      } else if (opts.onClick) Deferred.run(() => opts.onClick(hp), this.emphasis?.has(hp.id));
+      else this.setEmphasis(new Map([[hp.id, "#fa9549"]]));
+      return;
+    }
+    if (opts.onSpot?.(mx, my, zoom)) return;
+    const hit = this.nearestSegment((mx - this.view.ox) / this.view.s, (my - this.view.oy) / this.view.s);
+    if (zoom) opts.onNetDoubleClick?.(hit?.seg.n ?? null);
+    else if (opts.onNetClick) Deferred.run(() => opts.onNetClick(hit?.seg.n ?? null), !!opts.highlight?.());
+  }
+  ring(s, radius, color = "#fa9549") {
+    const ctx = this.ctx;
+    ctx.save(); ctx.globalAlpha = 1; ctx.strokeStyle = cssColor(color); ctx.lineWidth = 2.5; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(s.x, s.y, radius + 4, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   }
   isOn(key) {
     const l = this.layers.find(x => x.key === key), f = this.pass;
@@ -1278,7 +1345,7 @@ class MapView {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     const w = Math.max(x1 - x0, 40), h = Math.max(y1 - y0, 40);
-    const s = Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / h, 3);
+    const s = Math.max(0.04, Math.min(Math.max(1, r.width - pad * 2) / w, Math.max(1, r.height - pad * 2) / h, 3));
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
@@ -1398,7 +1465,7 @@ class MapView {
   }
   stopFollow() {
     if (!this.following) return;
-    this.following = null; this.playerButton();
+    this.following = null; this.playerButton(); this.opts.onStopFollow?.(); this.draw();
   }
   highlight(id) { if (id !== this.hoverId) { this.hoverId = id; this.draw(); } }
   // rebuild the open hover popup in place (e.g. Power tab's 2s getPower refresh) without moving the mouse
@@ -1410,11 +1477,14 @@ class MapView {
   }
   // emphasis: Map id -> ring colour; those points get a ring (null clears it). Fading is separate: a tab's opts.fade, for a network it's focused on
   setEmphasis(m) { this.emphasis = m && m.size ? m : null; this.draw(); }
+  setPreview(m) { this.preview = m && m.size ? m : null; this.draw(); }
   fitEmphasis() {
     const ids = this.emphasis || (this.hoverId != null ? new Map([[this.hoverId, "#fa9549"]]) : null);
     if (!ids) return;
-    const pts = this.all(true).filter(p => ids.has(p.id)).map(p => p.ip);
-    if (pts.length) this.fitBox(pts, 50, true);
+    const points = this.all(false).filter(p => ids.has(p.id));
+    const turn = Object.fromEntries([...new Set(points.map(p => p.layer))].filter(k => !this.isOn(k)).map(k => [k, true]));
+    if (Object.keys(turn).length) this.setLayers(turn);
+    if (points.length) this.fitBox(points.map(p => p.ip), 50, true);
   }
   toScreen(ip) { return { x: ip.x * this.view.s + this.view.ox, y: ip.y * this.view.s + this.view.oy }; }
   radius(l) { return (l.size || 4) * Math.max(0.55, Math.min(1.4, Math.sqrt(this.view.s / 0.5))); }
@@ -1492,16 +1562,15 @@ class MapView {
       for (const p of this.points[l.key] || []) {
         const s = this.toScreen(p.ip);
         if (s.x < -10 || s.y < -10 || s.x > r.width + 10 || s.y > r.height + 10) continue;
-        if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || "#fa9549", true]); continue; }
+        if (p.id === this.hoverId) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || this.preview?.get(p.id) || "#fa9549", true]); continue; }
         if (lf) { if (lgHit(p, l)) bright.push([p, s, l, rad]); else this.mark(p, s, l, rad, 0.12); continue; }
-        if (this.emphasis?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis.get(p.id), false]); continue; }
+        if (this.emphasis?.has(p.id) || this.preview?.has(p.id)) { emph.push([p, s, l, rad, this.emphasis?.get(p.id) || this.preview.get(p.id), false]); continue; }
         this.mark(p, s, l, rad, this.opts.fade?.(p) ? 0.18 : 1);
       }
     }
     for (const [p, s, l, rad] of bright) this.mark(p, s, l, rad + 0.8, 1);   // what the hovered legend entry stands for
     for (const [p, s, l, rad, col, isHover] of emph) {   // emphasised points: full colour with a coloured ring, above the faded rest
-      ctx.strokeStyle = cssColor(col); ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(s.x, s.y, rad + 4, 0, Math.PI * 2); ctx.stroke();
+      this.ring(s, rad, col);
       this.mark(p, s, l, rad, 1);
       if (isHover && p.label) {
         ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
@@ -1515,6 +1584,7 @@ class MapView {
     for (const [p, s, l, rad] of top) {   // e.g. players: above everything, full strength, name always shown
       if (s.x < -60 || s.y < -20 || s.x > r.width + 20 || s.y > r.height + 20) continue;
       this.mark(p, s, l, rad, 1);
+      if (p.id === this.hoverId || this.emphasis?.has(p.id)) this.ring(s, rad, this.emphasis?.get(p.id) || "#fa9549");
       if (!p.name) continue;
       ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
       const w = ctx.measureText(p.name).width, x = s.x + rad + 6;

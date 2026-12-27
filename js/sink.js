@@ -130,6 +130,7 @@ const SinkTab = (() => {
         (s.NumCoupon ? `<span class="stat" style="color:var(--ok)"><b>${fmtNum(s.NumCoupon)}</b>to print</span>` : "");
     }
     if (!data) return;
+    if (sel && !rows.some(r => r.id === sel)) { sel = null; emphasize(); }
     const selRow = sel && rows.find(r => r.id === sel);
     const items = selRow ? selRow.items : Sink.byItem(rows);
     const tot = items.reduce((a, i) => a + i.ptsMin, 0);
@@ -174,6 +175,7 @@ const SinkTab = (() => {
     map.setEmphasis(em);
   }
   function pick(id, zoom = false) {
+    Deferred.cancel();
     sel = !zoom && sel === id ? null : id;
     render(); emphasize();
     if (zoom && sel) map.fitEmphasis();
@@ -223,7 +225,7 @@ const SinkTab = (() => {
       { key: "on", label: "Power", minW: 70, val: r => r.on ? 1 : 0,
         filter: { value: r => r.on ? "Powered" : "No Power", noun: "", all: () => [{ value: "Powered" }, { value: "No Power" }], ord: true },
         cell: r => r.on ? `<span style="color:var(--ok)">Powered</span>` : `<span class="bad-text">No Power</span>` },
-    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", empty: "No AWESOME Sinks.", onFilter: render,
+    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", selectedKey: () => sel, empty: "No AWESOME Sinks.", onFilter: render,
          rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
     map = new MapView($("skMap"), {
       storeKey: "sk.map", layerMenu: true, world: { on: l => l.group === "Belts" || l.group === "Pipes" },
@@ -234,6 +236,7 @@ const SinkTab = (() => {
       ],
       fade: p => !!sel && (p.layer === "sinks" ? p.id !== sel : p.layer === "feeds" ? !p.sinks?.has(sel) : false),   // off the selected sink's feed chain
       onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
+      onDoubleClick: p => { const sid = p.layer === "sinks" ? p.id : [...(p.sinks || [])][0]; if (sid) pick(sid, true); },
       onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
     });
     $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr && e.detail < 2) Deferred.run(() => pick(tr.dataset.sink), tr.classList.contains("sel")); });
@@ -256,6 +259,6 @@ const SinkTab = (() => {
       render(); poll(); pollSinks(); pollHistory(); Logistics.start();
       if (!timers.length) timers = [every(poll, 5000), every(pollSinks, 60000), every(pollHistory, 15000)];
     },
-    hide() { timers.forEach(stopPoll); timers = []; },
+    hide() { Deferred.cancel(); map?.highlight(null); timers.forEach(stopPoll); timers = []; },
   };
 })();
