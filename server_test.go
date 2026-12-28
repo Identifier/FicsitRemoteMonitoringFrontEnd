@@ -226,3 +226,112 @@ func gunzip(t *testing.T, b []byte) []byte {
 	}
 	return out
 }
+
+// A picture that wasn't downloaded redirects to the wiki when wiki-images.json has it, else gets the placeholder.
+func TestMissingImageRedirectsToWiki(t *testing.T) {
+	root = t.TempDir()
+	defer func() { root = ""; wikiImages = map[string]string{} }()
+	os.WriteFile(filepath.Join(root, "wiki-images.json"), []byte(`{"/img/icons/iron-plate.png": "https://satisfactory.wiki.gg/images/Iron_Plate.png"}`), 0o644)
+	loadWikiImages()
+	os.MkdirAll(filepath.Join(root, "img"), 0o755)
+	os.WriteFile(filepath.Join(root, "img", "truck.png"), []byte("png"), 0o644)
+	h := handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/img/icons/iron-plate.png"); w.Code != 302 || w.Header().Get("Location") != "https://satisfactory.wiki.gg/images/Iron_Plate.png" {
+		t.Errorf("missing icon: %d %v", w.Code, w.Header())
+	}
+	if w := get("/img/truck.png"); w.Code != 200 || w.Body.String() != "png" { // a local file wins
+		t.Errorf("local picture: %d %s", w.Code, w.Body)
+	}
+	if w := get("/img/icons/not-on-the-wiki.png"); w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("unknown icon: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestWikiIndex(t *testing.T) {
+	images := map[string]string{"/img/truck.png": "Truck.png", "/img/icons/coal.png": "Coal.png", "/img/icons/gone.png": "Gone.png"}
+	got, err := wikiIndex(images, map[string]string{"Truck.png": "https://satisfactory.wiki.gg/images/Truck.png", "Coal.png": "https://satisfactory.wiki.gg/images/Coal.png"})
+	if err != nil || len(got) != 2 || got["/img/icons/coal.png"] != "https://satisfactory.wiki.gg/images/Coal.png" {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, bad := range []string{"http://satisfactory.wiki.gg/images/Truck.png", "https://evil.example/images/Truck.png",
+		"https://satisfactory.wiki.gg/wiki/Truck.png", "https://satisfactory.wiki.gg/images/T\nruck.png", "https://satisfactory.wiki.gg/images/Trück.png"} {
+		if _, err := wikiIndex(map[string]string{"/img/truck.png": "Truck.png"}, map[string]string{"Truck.png": bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// Same tiles and URLs as the Python version's tools/map_tiles.py.
+func TestTileURL(t *testing.T) {
+	for texture, want := range map[string]int{"calculator-game": 1425, "interactive-game": 1364, "interactive-terrain": 1364, "calculator-realistic": 1425} {
+		n := 0
+		for z := 1; z <= 6; z++ {
+			ylo, yhi := tileRange(texture, z, false)
+			xlo, xhi := tileRange(texture, z, true)
+			n += (yhi - ylo) * (xhi - xlo)
+		}
+		if n != want {
+			t.Errorf("%s: %d tiles, want %d", texture, n, want)
+		}
+	}
+	calc, inter := "https://static.satisfactory-calculator.com/imgMap/", "https://satisfactoryinteractivemap.com/tiles/"
+	for _, c := range []struct {
+		texture string
+		z, x, y int
+		want    string
+	}{
+		{"calculator-game", 3, 0, 0, calc + "gameLayer/Stable/3/0/0.webp"},
+		{"calculator-game", 3, 4, 4, calc + "gameLayer/Stable/3/4/4.webp"},
+		{"calculator-game", 3, 5, 4, ""},
+		{"calculator-game", 4, 9, 8, calc + "gameLayer/Stable/4/9/8.webp"},
+		{"calculator-game", 4, 0, 1, ""},
+		{"calculator-realistic", 6, 36, 35, calc + "realisticLayer/Stable/6/36/35.webp"},
+		{"interactive-terrain", 5, 31, 0, inter + "terrain/5/0/31.webp"},
+		{"interactive-game", 1, 1, 1, inter + "game/1/1/1.webp"},
+		{"interactive-game", 6, 0, 0, ""},
+		{"interactive-game", 2, 4, 0, ""},
+		{"calculator-game", 2, 0, 0, ""},
+		{"bogus", 3, 1, 1, ""},
+	} {
+		if got := tileURL(c.texture, c.z, c.x, c.y); got != c.want {
+			t.Errorf("%s %d/%d/%d: %q, want %q", c.texture, c.z, c.y, c.x, got, c.want)
+		}
+	}
+}
+
+// A downloaded tile is served, any other tile in range redirects to its source, the rest are 404s.
+func TestMapTileRoute(t *testing.T) {
+	root = t.TempDir()
+	defer func() { root = "" }()
+	tile := []byte("RIFF\x04\x00\x00\x00WEBP")
+	os.MkdirAll(filepath.Join(root, "map-tiles", "interactive-game", "2", "1"), 0o755)
+	os.WriteFile(filepath.Join(root, "map-tiles", "interactive-game", "2", "1", "3.webp"), tile, 0o644)
+	if !validMapTile(filepath.Join(root, "map-tiles", "interactive-game", "2", "1", "3.webp")) || validWebp(tile[:11]) {
+		t.Error("validWebp")
+	}
+	h := handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/map-tiles/interactive-game/2/1/3.webp"); w.Code != 200 || w.Body.String() != string(tile) ||
+		w.Header().Get("Content-Type") != "image/webp" || w.Header().Get("Cache-Control") != "max-age=86400" {
+		t.Errorf("local tile: %d %v", w.Code, w.Header())
+	}
+	if w := get("/map-tiles/calculator-game/4/8/9.webp"); w.Code != 302 ||
+		w.Header().Get("Location") != "https://static.satisfactory-calculator.com/imgMap/gameLayer/Stable/4/9/8.webp" {
+		t.Errorf("redirect: %d %v", w.Code, w.Header())
+	}
+	for _, p := range []string{"/map-tiles/calculator-game/2/0/0.webp", "/map-tiles/bogus/3/1/1.webp", "/map-tiles/../4/1/1.webp",
+		"/map-tiles/interactive-game/7/0/0.webp", "/map-tiles/interactive-game/2/1/3.png", "/map-tiles/interactive-game/2/100/3.webp", "/map.avif"} {
+		if w := get(p); w.Code != 404 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+}
