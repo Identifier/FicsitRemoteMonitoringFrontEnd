@@ -222,10 +222,10 @@ const Power = (() => {
     if (side.names.length > 2) parts.push(`+${side.names.length - 2} more types`);
     return parts.length ? parts.map(esc).join("<br>") : `<span class="muted">nothing but wires</span>`;
   };
-  // map: ring the supply side blue and the controlled side orange, fade everything else
+  // map: ring the supply side blue and the controlled side orange; with the switch selected the rest of the map fades (see fade)
   function showSides(row) {
     sideShown = row;
-    if (!row) { map.setEmphasis(null); return; }
+    if (!row) { map.setEmphasis(selGen ? new Map([[selGen, "#fa9549"]]) : null); return; }   // a selected generator keeps its ring
     if (!map.isOn("use")) map.setLayers({ use: true });   // consumers have to be visible to be ringed
     const em = new Map();
     for (const p of map.all(true)) if (p.circuits) {
@@ -685,8 +685,8 @@ const Power = (() => {
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
             <div class="card-body" id="wLayout"></div></section>
           <section class="card w-break"><div class="break-cols">
-            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
-            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
+            <div id="wGenCard"><div class="card-head"><h2>Generation</h2><span class="hint">hover to find · double-click to zoom · lighter bar = capacity</span></div><div id="wGen" class="hbars"></div></div>
+            <div id="wUseCard"><div class="card-head"><h2>Consumption</h2><span class="hint">hover to find · double-click to zoom · lighter bar = max</span></div><div id="wUse" class="hbars"></div>
               <p class="warn-text small" id="wUnpowered"></p></div></div></section>
           </div>
         </div>
@@ -783,20 +783,23 @@ const Power = (() => {
       for (const tr of $("wUnits").querySelectorAll("tr[data-gid], tr[data-sw]"))
         tr.classList.toggle("sel", (tr.dataset.gid || tr.dataset.sw) === (selGen || selSw));
     };
-    // select in Generators & switches; zoom only when the click came from the table (map click just selects)
+    // hover emphasis (layout chips, breakdown bars) ends back at the selection: the selected generator's ring, or a selected switch's sides
+    const restoreSel = () => showSides(selSw ? switchRows().find(r => r.id === selSw) : null);   // null: the selected generator's ring (or nothing)
+    // select in Generators & switches; zoom only on double-click
     const selectUnit = (id, kind, { zoom = false } = {}) => {
       if (kind === "sw") {
-        selSw = selSw === id ? null : id; selGen = null;
+        selSw = !zoom && selSw === id ? null : id; selGen = null;
         paintUnitSel();
         if (selSw) {
           showSides(swRow(selSw));
           scrollRowIntoView($("wUnits").querySelector(`tr[data-sw="${CSS.escape(id)}"]`));
-          if (zoom) map.locate(selSw);   // zoom to the switch itself (not its whole feed/ctrl sides)
-        } else { showSides(null); if (zoom) map.fit(); }
+          if (zoom) map.fitEmphasis();
+        } else { showSides(null); }
       } else {
-        selGen = id; selSw = null; showSides(null); paintUnitSel();
-        scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(id)}"]`));
-        if (zoom) map.locate(selGen);
+        selGen = !zoom && selGen === id ? null : id; selSw = null; showSides(null); paintUnitSel();
+        map.setEmphasis(selGen ? new Map([[selGen, "#fa9549"]]) : null);
+        if (selGen) scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(id)}"]`));
+        if (zoom && selGen) map.fitEmphasis();
       }
     };
     map = new MapView($("wMap"), {
@@ -806,12 +809,16 @@ const Power = (() => {
         { key: "gens", group: "Power", label: "Generators", color: "var(--ok)", size: 5, shape: "diamond", legend: "gens" },
         { key: "use", group: "Power", label: "Consumers", color: "#8c94a1", size: 2.5, legend: "consumers", on: true },
       ],
-      fade: p => p.circuits ? !grid().all && !inGrid(p.circuits) : false,   // other grids fade
+      fade: p => {   // off the network in focus: another grid, or (a switch selected) neither side of it
+        if (!p.circuits) return false;
+        if (sideShown && selSw && sideShown.id === selSw) return !p.circuits.some(c => sideShown.feed.circuits.has(c) || sideShown.ctrl.circuits.has(c));
+        return !grid().all && !inGrid(p.circuits);
+      },
       fitTo: () => grid().all ? [] : map?.all(true).filter(p => p.circuits && inGrid(p.circuits)).map(p => p.ip),
       tooltip: p => { if (p.layer === "switches") { const r = switchRows().find(x => x.id === p.id); if (r) return switchPop(r); }
         return `<div class="row"><span>${esc(p.label)}</span></div>`; },
       onHover: p => {
-        hl(p && p.id); if (p) scrollRowIntoView($("wUnits").querySelector(`tr[data-gid="${CSS.escape(p.id)}"], tr[data-sw="${CSS.escape(p.id)}"]`));
+        hl(p && p.id);
         if (p && p.layer === "switches") { const r = switchRows().find(x => x.id === p.id); if (r) showSides(r); }
         else if (!p && sideShown && (!selSw || sideShown.id !== selSw)) showSides(selSw ? switchRows().find(x => x.id === selSw) : null);
         highlightGridPicker(p);
@@ -837,6 +844,12 @@ const Power = (() => {
     $("wUnits").addEventListener("mouseleave", () => { hideCargoPop(); map.highlight(null); showSides(selSw ? swRow(selSw) : null); });
     $("wUnits").addEventListener("click", e => {
       const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
+      if (e.detail > 1) return;   // 2nd click of a double-click: the dblclick handler takes over
+      Deferred.run(() => tr.dataset.sw ? selectUnit(tr.dataset.sw, "sw") : selectUnit(tr.dataset.gid, "gen"), tr.classList.contains("sel"));
+    });
+    $("wUnits").addEventListener("dblclick", e => {
+      Deferred.cancel();
+      const tr = e.target.closest("tr[data-gid], tr[data-sw]"); if (!tr) return;
       if (tr.dataset.sw) selectUnit(tr.dataset.sw, "sw", { zoom: true });
       else selectUnit(tr.dataset.gid, "gen", { zoom: true });
     });
@@ -855,7 +868,7 @@ const Power = (() => {
     let layHover = null;
     const clearLayHover = () => {
       if (!layHover) return;
-      layHover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+      layHover = null; restoreSel();
     };
     $("wLayout").addEventListener("mouseover", e => {
       const el = e.target.closest("[data-lay]");
@@ -866,14 +879,17 @@ const Power = (() => {
     $("wLayout").addEventListener("mouseleave", clearLayHover);
     onPress($("wLayout"), "[data-lay]", el => {
       if (el !== layHover) { layHover = el; emphasizeLayout(el); }
-      map.fitEmphasis();
     });
-    // Generation / Consumption bars → map emphasis; click fits the map to them
+    $("wLayout").addEventListener("dblclick", e => {
+      const el = e.target.closest("[data-lay]"); if (!el) return;
+      layHover = el; emphasizeLayout(el); map.fitEmphasis();
+    });
+    // Generation / Consumption bars → map emphasis; double-click fits the map to them
     const bindBreakdown = (el, kind) => {
       let hover = null;
       const clear = () => {
         if (!hover) return;
-        hover = null; showSides(selSw ? switchRows().find(r => r.id === selSw) : null);
+        hover = null; restoreSel();
       };
       el.addEventListener("mouseover", e => {
         const row = e.target.closest(".hb[data-key]");
@@ -884,7 +900,10 @@ const Power = (() => {
       el.addEventListener("mouseleave", clear);
       onPress(el, ".hb[data-key]", row => {
         if (row !== hover) { hover = row; emphasizeBreakdown(kind, row.dataset.key); }
-        map.fitEmphasis();
+      });
+      el.addEventListener("dblclick", e => {
+        const row = e.target.closest(".hb[data-key]"); if (!row) return;
+        hover = row; emphasizeBreakdown(kind, row.dataset.key); map.fitEmphasis();
       });
     };
     bindBreakdown($("wGen"), "gen");
