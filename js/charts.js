@@ -77,7 +77,7 @@ function setRows(el, rows) {
 // let go. Not for a drag, nor for a button, link or box inside it. fn gets the pressed element.
 function onPick(el, sel, fn) {
   let down = null;
-  const hit = e => { const h = e.target.closest(sel), own = e.target.closest("button, a, input, label, .rh"); return h && (!own || own === h || !h.contains(own)) ? h : null; };
+  const hit = e => { const h = e.target.closest(sel), own = e.target.closest("button, a, input, label"); return h && (!own || own === h || !h.contains(own)) ? h : null; };
   el.addEventListener("pointerdown", e => { const h = e.button === 0 && hit(e); down = h ? { h, x: e.clientX, y: e.clientY } : null; });
   el.addEventListener("pointercancel", () => { down = null; });
   el.addEventListener("pointerup", e => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) fn(d.h); });
@@ -326,13 +326,14 @@ const icon = (name, cls = "icon") => name ? `<img class="${cls}" src="/img/icons
 const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
-// sortable table with resizable columns — same header classes as the Vehicles table (sort-row, .rz handles).
+// sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           filter? }] — a filter row under the headers, like the Vehicles table:
+//           filter? }] — a filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
 //           multi-select dropdown; `all` lists every possible value (ones no row has are greyed out), otherwise the
 //           values present are listed
+//   modes: "Route includes"   for rows with several values: the dropdown offers any / all of what's picked, after these words
 //   get?/set?: keep the filter's state outside the table (e.g. shared with tiles or toolbar buttons)
 // Options are counted against the other columns' filters. onFilter() is called after a filter changes.
 // Widths: measured from the content on first render, then fixed; drag a header edge to resize, double-click it
@@ -404,6 +405,7 @@ class DataTable {
             return all.map(o => ({ value: o.value, label: o.label || (c.filter.label ? c.filter.label(o.value) : esc(o.value)), group: o.group, ord: o.ord,
                                    n: n.get(o.value) || "", empty: !n.get(o.value) }));
           },
+          modes: c.filter.modes, mode: () => this.f[c.key + "Mode"], setMode: m => { this.f[c.key + "Mode"] = m; this.filtersChanged(); },
           selected: () => this.fget(c) || [], onChange: v => { this.fset(c, v); this.filtersChanged(); } }));
       }
     }
@@ -417,23 +419,17 @@ class DataTable {
     this.render(this.rows, false); this.onFilter && this.onFilter();
   }
   // does a row pass every column filter (except `skip`, used to count a dropdown's own options)?
-  passes(r, skip) {
-    for (const c of this.cols) {
-      if (!c.filter || c.key === skip) continue;
-      const f = this.fget(c);
-      if (c.filter.text) {
-        if (f && !f.toLowerCase().split(/\s+/).filter(Boolean).every(w => String(c.filter.text(r)).toLowerCase().includes(w))) return false;
-      } else if (f && f.length) {
-        const v = c.filter.value(r), vs = Array.isArray(v) ? v : [v];
-        if (!vs.some(x => f.includes(x))) return false;
-      }
-    }
-    return true;
+  passes(r, skip) { return this.cols.every(c => c.key === skip || this.passesCol(r, c)); }
+  passesCol(r, c) {
+    const f = c.filter && this.fget(c); if (!f || !f.length) return true;
+    if (c.filter.text) return f.toLowerCase().split(/\s+/).filter(Boolean).every(w => String(c.filter.text(r)).toLowerCase().includes(w));
+    const v = c.filter.value(r), vs = Array.isArray(v) ? v : [v];
+    return this.f[c.key + "Mode"] === "all" ? f.every(x => vs.includes(x)) : f.some(x => vs.includes(x));
   }
   get filtered() { return (this.rows || []).filter(r => this.passes(r)); }
   hasFilters() { return this.cols.some(c => { if (!c.filter) return false; const v = this.fget(c); return Array.isArray(v) ? v.length : v; }); }
   clearFilters() {
-    for (const c of this.cols) if (c.filter) { this.fset(c, c.filter.text ? "" : []); if (c._input) c._input.value = ""; }
+    for (const c of this.cols) if (c.filter) { this.fset(c, c.filter.text ? "" : []); delete this.f[c.key + "Mode"]; if (c._input) c._input.value = ""; }
     this.filtersChanged();
   }
   saveWidths() { try { this.storeKey && localStorage.setItem(this.storeKey + ".w", JSON.stringify(this.widths)); } catch {} }
@@ -569,18 +565,19 @@ DataTable.prototype.reveal = function (pred) {
 };
 
 /**
- * Searchable multi-select dropdown, same look as the Vehicles table's filters (.f-multi button + .popover).
+ * Searchable multi-select dropdown (.f-multi button + .popover).
  * options() -> [{ value, label (html), n?, empty? (greyed out), group? }]; selected() -> array; onChange(array)
  */
 class MultiSelect {
-  constructor(btn, { noun, search = "Search…", options, selected, onChange }) {
-    Object.assign(this, { btn, noun, search, options, selected, onChange, q: "" });
+  constructor(btn, { noun, search = "Search…", options, selected, onChange, modes, mode, setMode }) {
+    Object.assign(this, { btn, noun, search, options, selected, onChange, modes, mode, q: "" });
     this.pop = document.createElement("div"); this.pop.className = "popover"; document.body.appendChild(this.pop);
     btn.addEventListener("click", e => { e.stopPropagation(); this.pop.classList.contains("open") ? this.close() : this.open(); });
     document.addEventListener("mousedown", e => { if (!this.pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) this.close(); });
     addEventListener("resize", () => this.close());
     this.pop.addEventListener("input", e => { if (e.target.classList.contains("pop-search")) { this.q = e.target.value; this.renderList(); } });
     this.pop.addEventListener("change", e => {
+      if (e.target.type === "radio") { setMode(e.target.value); return; }
       const v = e.target.value, cur = new Set(this.selected());
       e.target.checked ? cur.add(v) : cur.delete(v);
       this.onChange([...cur]); this.refresh();
@@ -602,7 +599,8 @@ class MultiSelect {
   }
   open() {
     this.q = "";
-    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}"><div class="pop-list"></div>
+    this.pop.innerHTML = `<input class="f-input pop-search" placeholder="${esc(this.search)}">${this.modes ? `<div class="pop-mode">${this.modes}
+      ${["any", "all"].map(m => `<label><input type="radio" name="pm" value="${m}"${(this.mode() || "any") === m ? " checked" : ""}>${m}</label>`).join("")} selected</div>` : ""}<div class="pop-list"></div>
       <div class="pop-foot"><button data-act="clear">Clear</button><button data-act="done">Done</button></div>`;
     this.pop.classList.add("open");
     this.renderList();
