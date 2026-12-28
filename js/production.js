@@ -248,7 +248,7 @@ const Production = (() => {
                                    run: on => { machineTable.sort = on ? { key: "status", dir: 1 } : { key, dir }; } });
   const TILE_ACTS = {
     // "Machines" is a reset, so it's never shown as active
-    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; ui.mode = "all"; pollHistory(); } },
+    all: { on: () => false, run: () => { ui.st = []; ui.bld = []; selected = ""; focusItem = null; selMachine = null; ui.mode = "all"; pollHistory(); } },
     production: bldAct(false), extractors: bldAct(true),
     working: statusAct(() => WORKING), partial: statusAct(() => ["partial"]), backed: statusAct(() => ["backed"]),
     stopped: statusAct(() => STOPPED),
@@ -262,7 +262,6 @@ const Production = (() => {
     if (act === "all") machineTable.sort = { key: "status", dir: 1 };
     saveUi(); render();
     $(act === "short" ? "pItems" : "pMachines").scrollTop = 0;
-    if (!["short", "eff", "mw"].includes(act)) map.fit();   // frame the machines the filter left on the map
   }
   const tileOn = act => TILE_ACTS[act].on() ? " on" : "";
   const tl = (act, text, title) => `<span class="tl${tileOn(act)}" data-act="${act}" title="${esc(title)}">${text}</span>`;
@@ -356,8 +355,15 @@ const Production = (() => {
       ${recipeList(it.name)}`;
   }
 
+  function emphasize() {
+    const vm = machineTable?.filtered || [];
+    map.setEmphasis(selMachine ? new Map([[selMachine, "#fa9549"]])
+      : focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+  }
+
   function render() {
     if (!loaded) return;
+    if (selMachine && !machines.some(m => m.id === selMachine)) selMachine = null;
     renderTiles(); renderChips();
     itemTable.render(visibleItems());
     machineTable.body.classList.toggle("focus", !!focusItem);
@@ -380,20 +386,28 @@ const Production = (() => {
     // the map follows the search and the Machines table's filters: say so when they hide machines
     const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
     map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
-      () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); map.fit(); });
-    map.setEmphasis(focusItem ? new Map(vm.filter(relation).map(m => [m.id, relation(m) === "make" ? "var(--s1)" : "var(--s2)"])) : null);
+      () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); });
+    emphasize();
     renderDetail();
   }
 
-  // clicking an item row selects it (details, history) and highlights its machines; clicking it again clears
-  // all of that, including the row's own highlight, and the map zooms back out to every machine shown
-  function focus(name) {
-    const off = selected === name;
+  // clicking an item row selects it (details, history) and highlights its machines; double-click fits the map
+  function focus(name, toggle = true) {
+    Deferred.cancel();
+    const off = toggle && selected === name;
     selected = focusItem = off ? "" : name;
+    selMachine = null;
     render(); pollHistory();
-    if (off) map.fit(); else { map.fitEmphasis(); $("pMachines").scrollTop = 0; }
   }
   function unfocus() { if (selected) focus(selected); }
+  // one selection across the panes: picking a machine clears the Items selection (and its machines' highlight)
+  function selectMachine(id, reveal = false, toggle = true) {
+    Deferred.cancel();
+    selMachine = toggle && selMachine === id ? null : id;
+    if (selMachine && selected) { selected = ""; focusItem = null; pollHistory(); }
+    render();
+    if (selMachine && reveal) machineTable.reveal(r => r.id === selMachine);
+  }
 
   // machine hover: a clear title (building, recipe, status) and labelled rows. Extractors also say what they took out
   // lately (server.py averages each one over the last 10 / 60 minutes), the most they can at this clock, what's unused,
@@ -508,7 +522,7 @@ const Production = (() => {
         val: r => r.maxProd, cell: r => r.maxProd ? `${rateCell(r.maxProd, r.name)}<br><span class="muted sub">${pct(r.prod / r.maxProd * 100)} in use</span>` : `<span class="muted">–</span>` },
       { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made" }, { value: "Not made" }] }, title: "Number of machines making it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
       { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used" }, { value: "Not used" }] }, title: "Number of machines and generators using it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
-    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
+    ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", rowKey: r => r.name, selectedKey: () => selected, onFilter: () => render(), rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
 
     machineTable = new DataTable($("pMachines"), [
       { key: "building", label: "Building", minW: 128, val: r => r.building,
@@ -530,7 +544,7 @@ const Production = (() => {
       { key: "clock", label: "Clock", minW: 62, filter: { value: r => pct(r.clock), noun: "" }, num: true, title: "Clock speed · power shards · Somersloops", val: r => r.clock,
         cell: r => `${pct(r.clock)}${r.shards ? `<br><span class="muted sub" title="Power shards">◆${r.shards}</span>` : ""}${r.sloops ? ` <span class="muted sub" title="Somersloops">✦${r.sloops}</span>` : ""}` },
       { key: "mw", label: "MW", minW: 58, num: true, title: "Power draw now (max)", val: r => r.mw, cell: r => `${fmtNum(r.mw, 1)}<br><span class="muted sub">max ${fmtNum(r.maxMw, 1)}</span>` },
-    ], { sortKey: "status", storeKey: "pt.machSort", virtual: true, onFilter: () => { render(); map.fit(); }, rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"`,
+    ], { sortKey: "status", storeKey: "pt.machSort", selectedKey: () => selMachine, virtual: true, onFilter: () => render(), rowAttrs: r => `data-mid="${esc(r.id)}" class="${r.id === selMachine ? "sel" : ""}${relation(r) ? " rel-" + relation(r) : ""}"`,
          pin: r => relation(r) ? 0 : 1 });   // the clicked item's machines first, keeping the column sort among them
 
 
@@ -543,7 +557,9 @@ const Production = (() => {
       world: { replaces: ["machines"], on: l => l.group === "Belts" || l.group === "Pipes" },   // its machines (per type) instead of the shared dots
       layers: [...GAME_BUILDINGS, "Other"].map(b => ({ key: "b:" + b, group: "Machines", label: b, color: "var(--ok)", size: 4, legend: "machines", swatchHtml: b === "Other" ? "" : icon(b, "icon sm") })),
       tooltip: p => { const m = machines.find(x => x.id === p.id); return m ? machinePop(m) : ""; },
-      onHover: p => { if (p) machineTable.reveal(r => r.id === p.id); hl(p && p.id); },
+      onHover: p => hl(p && p.id),
+      onClick: p => { if (machines.some(m => m.id === p.id)) selectMachine(p.id, true); },
+      onDoubleClick: p => { if (machines.some(m => m.id === p.id)) { selectMachine(p.id, true, false); map.fitEmphasis(); } },
     });
 
     $("pSearch").addEventListener("input", e => { ui.q = e.target.value; saveUi(); render(); });
@@ -554,16 +570,27 @@ const Production = (() => {
         const g = c.dataset.g, v = c.dataset.v;
         if (g === "mode") ui.mode = v;
         else if (g === "range") { ui.range = +v; pollHistory(); }
-        else if (g === "view") { ui.st = [...statusViews().find(o => o.v === v).st]; map.fit(); }
+        else if (g === "view") { ui.st = [...statusViews().find(o => o.v === v).st]; }
         saveUi(); render(); return;
       }
       if (e.target.closest("#pClear")) { machineTable.clearFilters(); if (selected) unfocus(); return; }
       if (e.target.closest("#pItemClear")) { itemTable.clearFilters(); return; }
       if (e.target.closest("#pUnfocus")) { unfocus(); return; }
       const tr = e.target.closest("tr[data-item]");
-      if (tr) focus(tr.dataset.item);
+      if (tr && e.detail < 2) Deferred.run(() => focus(tr.dataset.item), tr.classList.contains("sel"));
       const mr = e.target.closest("tr[data-mid]");
-      if (mr) { selMachine = mr.dataset.mid; map.locate(selMachine); for (const t of $("pMachines").querySelectorAll("tr.sel")) t.classList.remove("sel"); mr.classList.add("sel"); }
+      if (mr && e.detail < 2) Deferred.run(() => selectMachine(mr.dataset.mid), mr.classList.contains("sel"));
+    });
+    root.addEventListener("dblclick", e => {
+      const mr = e.target.closest("tr[data-mid]");
+      Deferred.cancel();   // a pending "clear the selected row" belongs to this double-click
+      if (mr) {
+        selectMachine(mr.dataset.mid, false, false);
+        map.fitEmphasis();
+        return;
+      }
+      const tr = e.target.closest("tr[data-item]");
+      if (tr) { if (selected !== tr.dataset.item) focus(tr.dataset.item, false); map.fitEmphasis(); }
     });
     // hover a machine: its inventories
     $("pMachines").addEventListener("mousemove", e => {
@@ -586,6 +613,6 @@ const Production = (() => {
       if (!this.histTimer) { pollExtractors(); this.histTimer = every(() => { pollHistory(); pollExtractors(); }, 15000); }
       if (!recipeTimer) { pollRecipes(); recipeTimer = every(pollRecipes, 300000); }   // unlocks change rarely
     },
-    hide() { stopPoll(timer); stopPoll(this.histTimer); stopPoll(recipeTimer); timer = this.histTimer = recipeTimer = null; },
+    hide() { Deferred.cancel(); map?.highlight(null); stopPoll(timer); stopPoll(this.histTimer); stopPoll(recipeTimer); timer = this.histTimer = recipeTimer = null; },
   };
 })();

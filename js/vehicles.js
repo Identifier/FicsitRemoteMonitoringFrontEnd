@@ -36,7 +36,7 @@ const Vehicles = (() => {
   const stationListeners = new Set();
   const motion = new Map();   // id -> {fx,fy,tx,ty,frot,trot,t0}  (image px, canvas angle deg)
   const history = new Map();  // id -> recent world positions [{t,x,y,z}]
-  let hoverId = null, followId = null, pendingSelection = null;
+  let hoverId = null, selectedId = null, pendingSelection = null;
   let sort = { key: "type", dir: 1 };   // type never changes, and ties fall back to vehicle ID, so rows stay put
   let hasSpeed = false;       // patched FRM reports autopilot speed (LocationSource field present)
   const layers = new Proxy({}, { get: (_, k) => vmap.isOn(k) });   // map layer toggles (state lives in the shared map)
@@ -543,22 +543,35 @@ const Vehicles = (() => {
 
   function applyFilters() {
     saveFilters();
-    if (followId && !visible().some(v => v.id === followId)) followId = null;
+    if (selectedId && !visible().some(v => v.id === selectedId)) { selectedId = null; vmap.stopFollow(); }
+    vmap.draw();
     renderFilterControls(); renderTable();
   }
 
   // ---- body -------------------------------------------------------------------------
+  let lastTableSelection = null;
   function renderTable() {
+    const wrap = $("tableWrap"), top = wrap.scrollTop;
+    const old = [...$("tbody").querySelectorAll("tr[data-id]")].find(tr => tr.dataset.id === String(selectedId));
+    const bounds = wrap.getBoundingClientRect(), r = old?.getBoundingClientRect();
+    const offset = selectedId === lastTableSelection && r && r.bottom > bounds.top + $("table").tHead.offsetHeight && r.top < bounds.bottom ? r.top - bounds.top : null;
+    lastTableSelection = selectedId;
+    wrap.style.overflowAnchor = "none";
     const cs = cols(), col = cs.find(c => c.key === sort.key) || cs[0];
     const rows = visible().sort((a, b) => {
       const va = col.val(a), vb = col.val(b);
       const r = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
       return r * sort.dir || idNum(a) - idNum(b);   // tie-break on the shown vehicle ID (always ascending)
     });
-    $("tbody").innerHTML = rows.map(v =>
-      `<tr data-id="${esc(v.id)}" class="${v.id === hoverId || v.id === followId ? "hl" : ""}${cargoOpen.has(v.id) ? " cargo-open" : ""}">${cs.map((c, i) =>
+    replaceTableRows($("tbody"), rows.map(v =>
+      `<tr data-id="${esc(v.id)}" data-row-key="${esc(v.id)}" class="${v.id === selectedId ? "sel " : ""}${v.id === hoverId || v.id === selectedId ? "hl" : ""}${cargoOpen.has(v.id) ? " cargo-open" : ""}">${cs.map((c, i) =>
         `<td class="${c.num ? "num" : ""} ${c.cls || ""}"><div class="cell">${c.cell(v)}</div>${i === 0 ? `<span class="rh" title="Drag to resize rows · double-click to reset"></span>` : ""}</td>`).join("")}</tr>`).join("")
-      || `<tr><td colspan="${cs.length}" class="muted">${vehicles.length ? "No vehicles match the filters." : "No vehicles found."}</td></tr>`;
+      || `<tr><td colspan="${cs.length}" class="muted">${vehicles.length ? "No vehicles match the filters." : "No vehicles found."}</td></tr>`, false);
+    wrap.scrollTop = top;
+    if (offset != null) {
+      const tr = [...$("tbody").querySelectorAll("tr[data-id]")].find(tr => tr.dataset.id === String(selectedId));
+      if (tr) wrap.scrollTop += tr.getBoundingClientRect().top - wrap.getBoundingClientRect().top - offset;
+    }
   }
   // ---- row height (fixed, resizable, remembered) -----------------------------------------
   const ROW_H_DEFAULT = 60, ROW_H_MIN = 30, ROW_H_MAX = 220, LINE_H = 19.6;
@@ -619,20 +632,32 @@ const Vehicles = (() => {
     $("tbody").addEventListener("mouseleave", hideCargoPop);
     $("tableWrap").addEventListener("scroll", hideCargoPop);
 
-    // clicking a row follows it on the map and toggles that row's cargo open/closed (per-row state)
+    // Select without moving the camera. Double activation explicitly locates and follows.
     $("tbody").addEventListener("click", e => {
-      const tr = e.target.closest("tr[data-id]"); if (!tr || rowResized || e.target.closest(".rh")) return;
+      const tr = e.target.closest("tr[data-id]"); if (!tr || rowResized || e.target.closest(".rh") || e.detail > 1) return;
       const id = tr.dataset.id;
-      cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
-      followId = followId === id ? null : id;
-      if (followId) centerOn(followId, true);
-      renderTable(); hideCargoPop();
+      Deferred.run(() => {
+        cargoOpen.has(id) ? cargoOpen.delete(id) : cargoOpen.add(id);
+        selectVehicle(id);
+      }, selectedId === id);
     });
+    $("tbody").addEventListener("dblclick", e => {
+      const tr = e.target.closest("tr[data-id]"); if (!tr || e.target.closest(".rh")) return;
+      Deferred.cancel(); selectVehicle(tr.dataset.id, true);
+    });
+  }
+  function selectVehicle(id, zoom = false, reveal = false) {
+    Deferred.cancel();
+    vmap.stopFollow();
+    selectedId = !zoom && selectedId === id ? null : id;
+    if (zoom && selectedId) startFollow(selectedId, true);
+    renderTable(); vmap.draw(); hideCargoPop();
+    if (reveal && selectedId) scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(selectedId))}"]`));
   }
   function setHover(id) {
     if (id === hoverId) return;
-    hoverId = id;
-    for (const tr of $("tbody").querySelectorAll("tr[data-id]")) tr.classList.toggle("hl", tr.dataset.id === hoverId || tr.dataset.id === followId);
+    hoverId = id; vmap?.draw();
+    for (const tr of $("tbody").querySelectorAll("tr[data-id]")) tr.classList.toggle("hl", tr.dataset.id === hoverId || tr.dataset.id === selectedId);
   }
 
   function renderStats() {
@@ -662,6 +687,8 @@ const Vehicles = (() => {
         else { const c = interp(m, now); Object.assign(m, { fx: c.x, fy: c.y, frot: c.rot, tx: p.x, ty: p.y, trot: v.rot, t0: now }); }
       }
       const ids = new Set(next.map(v => v.id));
+      if (selectedId && !ids.has(selectedId)) { selectedId = null; vmap.stopFollow(); }
+      if (hoverId && !ids.has(hoverId)) hoverId = null;
       for (const id of [...motion.keys()]) if (!ids.has(id)) { motion.delete(id); history.delete(id); }
       vehicles = next;
 
@@ -672,7 +699,7 @@ const Vehicles = (() => {
         const defaults = freshFilters();
         for (const c of cols()) if (c.filter && isActive(c) && !matchesFilter(selected, c)) filters[c.key] = defaults[c.key];
         saveFilters();
-        hoverId = null; followId = selected.id; pendingSelection = null;
+        hoverId = null; selectedId = selected.id; pendingSelection = null; vmap.stopFollow();
         if (!vmap.isOn("v:" + selected.type)) vmap.setLayers({ ["v:" + selected.type]: true });
       }
       banner.style.display = routesSupported && pendingSelection === null ? "none" : "block";
@@ -682,8 +709,8 @@ const Vehicles = (() => {
       renderStats(); renderHead(); renderTable(); layoutColumns(); renderLayerButtons();
       if (!fitted && vehicles.length) { vmap.autoFit(); fitted = true; }
       if (selected) {
-        centerOn(followId, true);
-        scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(followId))}"]`));
+        vmap.draw();
+        scrollRowIntoView($("tbody").querySelector(`tr[data-id="${CSS.escape(String(selectedId))}"]`));
       }
     } catch (e) {
       setConn(false, e.message);
@@ -711,11 +738,18 @@ const Vehicles = (() => {
           if (Math.hypot(e.p.x - p.x, e.p.y - p.y, e.p.z - p.z) < 50) par[find(i)] = find(e.i);
       const k = key(cx, cy, cz); (cells.get(k) || cells.set(k, []).get(k)).push({ p, i });
     }));
-    const pts = raw.flatMap((r, i) => (r.SplineData?.length ? r.SplineData : [r.location0, r.location1]).filter(Boolean).map(p => ({ p, i })));
-    return { at(l) {
-      let best = null, bd = 3000;   // 30 m
-      for (const q of pts) { const d = Math.hypot(q.p.x - l.x, q.p.y - l.y, q.p.z - l.z); if (d < bd) { bd = d; best = q; } }
-      return best ? find(best.i) : null;
+    const lines = raw.map(r => (r.SplineData?.length ? r.SplineData : [r.location0, r.location1]).filter(Boolean));
+    return { of: i => find(i), at(l) {
+      if (!l) return null;
+      let best = null, bd = 3000 ** 2;   // 30 m, measured to track segments rather than sparse spline samples
+      lines.forEach((pts, i) => pts.forEach((a, j) => {
+        const b = pts[j + 1] || a, dx = b.x - a.x, dy = b.y - a.y, dz = (b.z || 0) - (a.z || 0);
+        const len = dx * dx + dy * dy + dz * dz;
+        const t = len ? Math.max(0, Math.min(1, ((l.x - a.x) * dx + (l.y - a.y) * dy + ((l.z || 0) - (a.z || 0)) * dz) / len)) : 0;
+        const d = (l.x - a.x - t * dx) ** 2 + (l.y - a.y - t * dy) ** 2 + ((l.z || 0) - (a.z || 0) - t * dz) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }));
+      return best == null ? null : find(best);
     } };
   }
 
@@ -770,7 +804,7 @@ const Vehicles = (() => {
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     if (ds.status === "fulfilled") dronePorts = fixNames(ds.value);
     if (ps.status === "fulfilled") paths = ps.value.map(p => ({ cart: /FactoryCart/i.test(p.ClassName), pts: p.PathPoints || [] }));
-    if (rl.status === "fulfilled") { rails = rl.value.map(r => ({ pts: r.SplineData?.length ? r.SplineData : [r.location0, r.location1].filter(Boolean) })); railNet = buildRailNet(rl.value); }
+    if (rl.status === "fulfilled") { rails = rl.value.map((r, i) => ({ i, pts: r.SplineData?.length ? r.SplineData : [r.location0, r.location1].filter(Boolean) })); railNet = buildRailNet(rl.value); }
     if (vmap) renderLayerButtons();
     for (const listener of stationListeners) listener();
   }
@@ -812,7 +846,18 @@ const Vehicles = (() => {
                 legend: "vehicles", count: () => vehicles.filter(v => v.type === t).length })), ...networkLayers()],
       draw: (c, now) => draw(now),
       fitTo: () => { const vs = onMap(); return (vs.length ? vs : vehicles).map(v => worldToImg(v.loc.x, v.loc.y)); },
-      onPan: () => { if (followId) { followId = null; renderTable(); } },
+      onPan: () => { vmap.stopFollow(); },
+      onStopFollow: () => { if (vmap) { renderTable(); vmap.draw(); } },
+      onWheel: () => { if (vmap.following?.glide) vmap.following.glide.s1 = null; },   // zooming by hand during the glide onto a vehicle
+      onFollow: id => { if (selectedId && selectedId !== id) { selectedId = null; renderTable(); } },   // a player (or another vehicle) took over
+      spotKey: (mx, my) => { const hit = vehicleAt(mx, my); return hit ? "vehicle:" + hit.v.id : null; },
+      onSpot: (mx, my, zoom) => {
+        const hit = vehicleAt(mx, my); if (!hit) return false;
+        const id = hit.v.id;
+        if (zoom) selectVehicle(id, true, true);
+        else Deferred.run(() => selectVehicle(id, false, true), selectedId === id);
+        return true;
+      },
     });
     canvas = vmap.canvas; ctx = vmap.ctx; view = vmap.view;   // screen = img * s + o  (CSS px)
 
@@ -820,7 +865,6 @@ const Vehicles = (() => {
       if (vmap.dragging) return;
       const r = canvas.getBoundingClientRect(), hit = vehicleAt(e.clientX - r.left, e.clientY - r.top);
       setHover(hit ? hit.v.id : null);
-      if (hit) scrollRowIntoView(document.querySelector(`tr[data-id="${CSS.escape(hit.v.id)}"]`));
     });
     // what's under the cursor, for the legend (vehicles and stations are drawn by this tab, not as map points)
     vmap.opts.legendAt = (mx, my) => {
@@ -840,10 +884,8 @@ const Vehicles = (() => {
   }
   const toScreen = p => vmap.toScreen(p);
 
-  // the map only repaints continuously while something on it moves: a vehicle gliding to its latest position, or the
-  // pulsing rings round a focused vehicle and its stops
+  // the map only repaints continuously while a vehicle is gliding to its latest position
   function mapMoving() {
-    if (hoverId || followId) return true;
     const now = performance.now();
     for (const m of motion.values())
       if (now - m.t0 < POLL_MS && (Math.abs(m.tx - m.fx) + Math.abs(m.ty - m.fy) > 0.01 || Math.abs(m.trot - m.frot) > 0.1)) return true;
@@ -857,11 +899,10 @@ const Vehicles = (() => {
 
   const fitBox = (pts, pad = 60) => vmap.fitBox(pts, pad);
   function fitVehicles() { vmap.fit(); }
-  function centerOn(id, zoom) {
-    const m = motion.get(id); if (!m) return;
-    const r = canvas.getBoundingClientRect(), p = interp(m, performance.now());
-    if (zoom && view.s < 0.6) view.s = 0.6;
-    view.ox = r.width / 2 - p.x * view.s; view.oy = r.height / 2 - p.y * view.s;
+  // follow a vehicle: the map glides onto it (same duration and easing as Fit), then stays centred on it as it moves
+  function startFollow(id, zoom) {
+    vmap.stopFollow();
+    vmap.followAt(id, () => { const m = motion.get(id); return onMap().some(v => v.id === id) && m ? interp(m, performance.now()) : null; }, zoom);
   }
 
   // ---- station contents popup on the map ---------------------------------------------
@@ -976,15 +1017,10 @@ const Vehicles = (() => {
     placedLabels.push(b); return true;
   }
 
-  // a focused vehicle's stops: pulsing rings + always-on labels (stop number or Home/Paired, "→ next")
-  const hexA = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
-  function drawStopHighlight(st, color, tag, isNext, now) {
+  // a focused vehicle's stops: static highlight ring + always-on labels (stop number or Home/Paired, "→ next")
+  function drawStopHighlight(st, color, tag, isNext) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
-    const pulse = (now % 1400) / 1400;
-    ctx.strokeStyle = hexA(color, 0.9 * (1 - pulse)); ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 12 + pulse * 20, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = isNext ? 3 : 2;
-    ctx.beginPath(); ctx.rect(p.x - 10, p.y - 10, 20, 20); ctx.stroke();
+    vmap.ring(p, 6, color);
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013";
     ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
     const text = `${st.Name} · ${tag}${isNext ? " → next" : ""}`;
@@ -1003,7 +1039,8 @@ const Vehicles = (() => {
 
   // Roads, cart paths, train tracks, drone routes and stations, on any map (Vehicles and Overview).
   // on(key) says which layers are shown. focus (Vehicles only): stops = station names to leave out because they're
-  // drawn highlighted, drone = a drone is focused (other routes fade), link(l) = that drone's own route.
+  // drawn highlighted, drone = a drone is focused, link(l) = that drone's own route, fade = it's the followed vehicle (what's off its
+  // route dims: other stations, drone routes), rail = its track network (other track dims).
   function drawNetwork(mv, on, focus = {}) {
     const ctx = mv.ctx, view = mv.view;
     placedLabels = [];
@@ -1023,14 +1060,14 @@ const Vehicles = (() => {
     for (const p of shown) stroke(p.pts, p.cart ? PATH_COLOR.cart : PATH_COLOR.vehicle, pw);
     if (on("rails")) {   // two-tone so track reads differently from roads; casings first to avoid seams
       for (const r of rails) stroke(r.pts, "rgba(13,16,19,.8)", w + 3 * k);
-      for (const r of rails) stroke(r.pts, "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
+      for (const r of rails) stroke(r.pts, focus.fade && focus.rail != null && railNet?.of(r.i) !== focus.rail ? "rgba(195,156,247,.2)" : "rgba(195,156,247,.85)", Math.max(1, w - 0.5));
     }
     const isLink = focus.link || (() => false);
     if (on("droneRoutes") || focus.drone) {
       ctx.setLineDash([8 * k, 6 * k]);
       for (const l of droneLinks()) {
         if (isLink(l)) continue;
-        if (on("droneRoutes")) stroke(l, focus.drone ? "rgba(249,168,212,.2)" : "rgba(249,168,212,.75)", Math.max(1, w * k));
+        if (on("droneRoutes")) stroke(l, focus.drone && focus.fade ? "rgba(249,168,212,.2)" : "rgba(249,168,212,.75)", Math.max(1, w * k));
       }
       ctx.setLineDash([]);
       for (const l of droneLinks()) if (isLink(l)) {
@@ -1039,23 +1076,23 @@ const Vehicles = (() => {
       }
     }
     ctx.font = "11px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
-    const fade = !!focus.stops, skip = s => focus.stops && focus.stops.has(s.Name);
+    const fade = !!focus.stops && !!focus.fade, skip = (s, kind) => focus.kind === kind && focus.stops?.has(s.Name);
     // each station type is its own layer; label priority when names collide: train, then truck, then drone
-    if (on("trainStations")) for (const s of trainStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.train, "#e2d4fb", fade);
-    if (on("truckStations")) for (const s of truckStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.truck, "#ffffff", fade);
-    if (on("dronePorts")) for (const s of dronePorts) if (!skip(s)) drawStation(mv, s, STATION_COLOR.drone, "#fde2f0", fade);
+    if (on("trainStations")) for (const s of trainStations) if (!skip(s, "train")) drawStation(mv, s, STATION_COLOR.train, "#e2d4fb", fade);
+    if (on("truckStations")) for (const s of truckStations) if (!skip(s, "truck")) drawStation(mv, s, STATION_COLOR.truck, "#ffffff", fade);
+    if (on("dronePorts")) for (const s of dronePorts) if (!skip(s, "drone")) drawStation(mv, s, STATION_COLOR.drone, "#fde2f0", fade);
   }
 
   // called by the shared map each frame, after it has drawn the map image
+  let railFocus = null;
   function draw(now) {
-    if (followId && !vmap.dragging && !vmap.anim) centerOn(followId, false);   // let a glide finish first
-    // focused vehicle (hovered row/marker or followed): its stops stand out, other stations fade;
+    // focused vehicle (hovered row/marker or followed): its stops stand out; for the followed one, what's off its route fades;
     // for drones the link between their two ports is drawn solid too
-    const focusV = (hoverId || followId) && vehicles.find(v => v.id === (hoverId || followId));
+    const focusV = (selectedId || hoverId) && vehicles.find(v => v.id === (selectedId || hoverId));
     const focusStops = focusV && focusV.route && focusV.route.length ? new Set(focusV.route.map(w => w.name)) : null;
     const focusDrone = focusV && focusV.type === "Drone" ? focusV : null;
     const focusPorts = focusDrone ? focusStops : null;
-    drawNetwork(vmap, k => layers[k], { stops: focusStops, drone: !!focusDrone,
+    drawNetwork(vmap, k => layers[k], { stops: focusStops, kind: focusV ? (focusV.rail ? "train" : focusV.air ? "drone" : "truck") : null, drone: !!focusDrone, fade: !!focusV && focusV.id === selectedId, rail: focusV && focusV.rail ? (railFocus?.net === railNet && railFocus.loc === focusV.loc ? railFocus.value : (railFocus = { net: railNet, loc: focusV.loc, value: railNet?.at(focusV.loc) }).value) : null,
       link: l => focusPorts && focusPorts.size === 2 && l.names.every(n => focusPorts.has(n)) });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
@@ -1075,19 +1112,15 @@ const Vehicles = (() => {
       });
     }
 
-    const vs = onMap(), focus = hoverId || followId;
+    const vs = onMap(), focus = hoverId || selectedId;
     vs.sort((a, b) => (a.id === focus) - (b.id === focus));   // focused one on top
     for (const v of vs) {
       if (!vmap.lgWants("vehicles", v.status)) continue;
       const m = motion.get(v.id); if (!m) continue;
-      const c = interp(m, now), p = toScreen(c), isF = v.id === focus;
-      ctx.globalAlpha = focus && !isF ? 0.35 : 1;
+      const c = interp(m, now), p = toScreen(c), isF = v.id === hoverId || v.id === selectedId;
+      ctx.globalAlpha = 1;
       if (isF) {
-        const pulse = (now % 1200) / 1200;
-        ctx.strokeStyle = `rgba(250,149,73,${1 - pulse})`; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 14 + pulse * 22, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = "#fa9549";
-        ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2); ctx.stroke();
+        vmap.ring(p, (TYPES[v.type] || TYPES["Factory Cart"]).size + 4);
       }
       drawMarker(v, p, c.rot, isF);
       if (isF) {
@@ -1148,6 +1181,7 @@ const Vehicles = (() => {
       if (!timer) timer = every(poll, POLL_MS);
     },
     hide() {
+      Deferred.cancel(); setHover(null);
       pendingSelection = null;
       if (banner) { banner.hidden = true; closePopover(); }
       stopPoll(timer); timer = null;

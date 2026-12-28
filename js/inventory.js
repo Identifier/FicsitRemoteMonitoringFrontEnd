@@ -32,7 +32,7 @@ const InventoryTab = (() => {
     // rows keep one order (online players first, then by name, then item) between refreshes, so equal values never swap places
     const inDepot = new Map(depot.map(i => [i.name, i.amount])), held = new Map();
     carried = [...players].sort((a, b) => !!b.Online - !!a.Online || byName(a.Name, b.Name)).flatMap(pl =>
-      (pl.Inventory || []).map(i => ({ player: pl.Name, online: !!pl.Online, name: i.Name, amount: i.Amount, stack: i.MaxAmount, depot: inDepot.get(i.Name) || 0 }))
+      (pl.Inventory || []).map(i => ({ playerId: pl.ID ?? pl.Name, player: pl.Name, online: !!pl.Online, name: i.Name, amount: i.Amount, stack: i.MaxAmount, depot: inDepot.get(i.Name) || 0 }))
         .sort((a, b) => byName(a.name, b.name)));
     for (const r of carried) held.set(r.name, (held.get(r.name) || 0) + r.amount);
     depot.sort((a, b) => byName(a.name, b.name));
@@ -93,7 +93,7 @@ const InventoryTab = (() => {
       { key: "depot", label: "Depot", num: true, minW: 70, title: "How many of this item the Dimensional Depot holds", val: r => r.depot,
         filter: { value: r => r.depot ? "In The Depot" : "Not In The Depot", noun: "", all: () => [{ value: "In The Depot" }, { value: "Not In The Depot" }], ord: true },
         cell: r => other(r.depot) },
-    ], { sortKey: "player", dir: 1, storeKey: "iv.p", empty: "Nobody is carrying anything.", onFilter: render,
+    ], { sortKey: "player", dir: 1, storeKey: "iv.p", rowKey: r => JSON.stringify([r.playerId, r.name]), selectedKey: () => JSON.stringify([pickedIn, picked]), empty: "Nobody is carrying anything.", onFilter: render,
          pin: r => pickedIn === "d" && r.name === picked ? 0 : 1,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "p")}"` });
     dTable = new DataTable($("ivDepot"), [
@@ -110,7 +110,7 @@ const InventoryTab = (() => {
       { key: "carried", label: "Carried", num: true, minW: 76, title: "How many of this item players are carrying right now", val: r => r.carried,
         filter: { value: r => r.carried ? "Carried" : "Not Carried", noun: "", all: () => [{ value: "Carried" }, { value: "Not Carried" }], ord: true },
         cell: r => other(r.carried) },
-    ], { sortKey: "name", dir: 1, storeKey: "iv.d", empty: "Nothing uploaded yet.", onFilter: render,
+    ], { sortKey: "name", dir: 1, storeKey: "iv.d", rowKey: r => r.name, selectedKey: () => JSON.stringify([pickedIn, picked]), empty: "Nothing uploaded yet.", onFilter: render,
          pin: r => pickedIn === "p" && r.name === picked ? 0 : 1,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "d")}"` });
 
