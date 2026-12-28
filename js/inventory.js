@@ -94,6 +94,7 @@ const InventoryTab = (() => {
         filter: { value: r => r.depot ? "In The Depot" : "Not In The Depot", noun: "", all: () => [{ value: "In The Depot" }, { value: "Not In The Depot" }], ord: true },
         cell: r => other(r.depot) },
     ], { sortKey: "player", dir: 1, storeKey: "iv.p", empty: "Nobody is carrying anything.", onFilter: render,
+         key: r => r.player + "\n" + r.name, isSel: r => pickedIn === "p" && r.name === picked,
          pin: r => pickedIn === "d" && r.name === picked ? 0 : 1,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "p")}"` });
     dTable = new DataTable($("ivDepot"), [
@@ -111,6 +112,7 @@ const InventoryTab = (() => {
         filter: { value: r => r.carried ? "Carried" : "Not Carried", noun: "", all: () => [{ value: "Carried" }, { value: "Not Carried" }], ord: true },
         cell: r => other(r.carried) },
     ], { sortKey: "name", dir: 1, storeKey: "iv.d", empty: "Nothing uploaded yet.", onFilter: render,
+         key: r => r.name, isSel: r => pickedIn === "d" && r.name === picked,
          pin: r => pickedIn === "p" && r.name === picked ? 0 : 1,
          rowAttrs: r => `data-item="${esc(r.name)}" class="${rowClass(r, "d")}"` });
 
