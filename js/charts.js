@@ -40,6 +40,63 @@ function scrollRowIntoView(tr) {
   box.scrollTop = Math.max(0, top - head - (box.clientHeight - head - tr.offsetHeight) / 2);
 }
 
+// Fill el with rows [{ key, html (one element), row? }], keeping the element of every row that is still there and
+// replacing only the cells that changed: a refresh doesn't disturb a press, hover, highlight or image that's in progress.
+function setRows(el, rows) {
+  const old = new Map();
+  for (const n of [...el.childNodes]) if (n.rowKey == null) n.remove(); else old.set(n.rowKey, n);
+  const nodes = new Map(), changed = [];
+  for (const r of rows) {
+    let k = String(r.key); while (nodes.has(k)) k += "'";   // two rows with one key: tell them apart
+    const n = old.get(k); old.delete(k);
+    nodes.set(k, n);
+    if (n) n.row = r.row;
+    if (n?.rowHtml !== r.html) changed.push([k, r]);
+  }
+  for (const n of old.values()) n.remove();   // before anything is put in order, so the rest needn't move
+  if (changed.length) {
+    const t = document.createElement("template"); t.innerHTML = changed.map(([, r]) => r.html.trim()).join("");
+    const fresh = [...t.content.children];
+    changed.forEach(([k, r], i) => {
+      const was = nodes.get(k), now = fresh[i];
+      let n = now;
+      if (was && was.children.length === now.children.length) {
+        n = was;
+        for (const a of [...n.attributes]) if (!now.hasAttribute(a.name)) n.removeAttribute(a.name);
+        for (const a of now.attributes) if (n.getAttribute(a.name) !== a.value) n.setAttribute(a.name, a.value);
+        [...now.children].forEach((c, j) => { if (!n.children[j].isEqualNode(c)) n.children[j].replaceWith(c); });
+      } else was?.remove();
+      n.rowKey = k; n.rowHtml = r.html; n.row = r.row; nodes.set(k, n);
+    });
+  }
+  let at = el.firstChild;
+  for (const n of nodes.values()) if (n === at) at = at.nextSibling; else el.insertBefore(n, at);
+}
+
+// Presses on things a refresh may rebuild or move: what was pressed counts, wherever it is by the time the button is
+// let go. Not for a drag, nor for a button, link or box inside it. fn gets the pressed element.
+function onPick(el, sel, fn) {
+  let down = null;
+  const hit = e => { const h = e.target.closest(sel), own = e.target.closest("button, a, input, label, .rh"); return h && (!own || own === h || !h.contains(own)) ? h : null; };
+  el.addEventListener("pointerdown", e => { const h = e.button === 0 && hit(e); down = h ? { h, x: e.clientX, y: e.clientY } : null; });
+  el.addEventListener("pointercancel", () => { down = null; });
+  el.addEventListener("pointerup", e => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) fn(d.h); });
+  el.addEventListener("mousedown", e => { if (e.detail > 1 && hit(e)) e.preventDefault(); });   // a double click isn't for selecting text
+  el.addEventListener("click", e => { const h = !e.detail && hit(e); if (h) fn(h); });   // keyboard
+}
+
+// One click selects, a double click also frames it on the map: the same everywhere. Clicking what's selected clears it, but
+// only once it's clear that no second click is coming. key: what was clicked; on(): is it selected now?
+const TAP_MS = 350, tapped = { key: null, at: 0, timer: 0 };
+function tap(key, { on, pick, clear, frame }) {
+  const again = tapped.key === key && performance.now() - tapped.at < TAP_MS;
+  clearTimeout(tapped.timer);
+  tapped.key = again ? null : key; tapped.at = performance.now();
+  if (!on()) pick();
+  else if (!again) tapped.timer = setTimeout(clear, TAP_MS);
+  if (again && frame) frame();
+}
+
 // Put a segmented control into el. If it already holds the same buttons, they're updated in place (text,
 // highlight) instead of replaced, so a click that lands while the page refreshes isn't lost.
 function setSeg(el, html) {
@@ -253,14 +310,14 @@ class LineChart {
 
 /**
  * Horizontal bar rows (HTML): label | track with fill (+ optional lighter "cap" segment) | value text.
- * rows = [{ label (html), value, cap?, text, title?, key? }]; scale = max of value/cap across rows.
+ * rows = [{ label (html), value, cap?, text, title?, key?, cls? }]; scale = max of value/cap across rows.
  */
 function hbars(el, rows, { color = "var(--s1)", capColor = "var(--s1-dim)" } = {}) {
   const max = Math.max(1e-9, ...rows.map(r => Math.max(r.value, r.cap || 0)));
-  el.innerHTML = rows.map(r => `<div class="hb"${r.title ? ` title="${esc(r.title)}"` : ""}${r.key ? ` data-key="${esc(r.key)}"` : ""}>
+  setRows(el, rows.length ? rows.map((r, i) => ({ key: r.key ?? "#" + i, html: `<div class="hb${r.cls ? " " + r.cls : ""}"${r.title ? ` title="${esc(r.title)}"` : ""}${r.key ? ` data-key="${esc(r.key)}"` : ""}>
       <div class="hb-label">${r.label}</div>
       <div class="hb-track">${r.cap ? `<i class="cap" style="width:${r.cap / max * 100}%;background:${capColor}"></i>` : ""}<i style="width:${r.value / max * 100}%;background:${r.color || color}"></i></div>
-      <div class="hb-val">${r.text}</div></div>`).join("") || `<div class="muted">Nothing here.</div>`;
+      <div class="hb-val">${r.text}</div></div>` })) : [{ key: "none", html: `<div class="muted">Nothing here.</div>` }]);
 }
 
 // ---- shared small helpers for the new tabs ----------------------------------------------------
@@ -283,9 +340,11 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // Sort and widths are remembered under storeKey.
 // virtual: only the rows in (and near) view are in the page, with spacers for the rest — for tables of thousands of
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
+// key(row): what makes it the same row after a refresh. isSel(row): the selected one, which keeps its place on screen
+// when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
 class DataTable {
-  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual });
+  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
+    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual, key, isSel });
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -304,7 +363,7 @@ class DataTable {
       const k = th.dataset.key;
       this.sort = { key: k, dir: this.sort.key === k ? -this.sort.dir : (this.cols.find(c => c.key === k).num ? -1 : 1) };
       try { storeKey && localStorage.setItem(storeKey, JSON.stringify(this.sort)); } catch {}
-      this.render(this.rows);
+      this.render(this.rows, false);
     });
     this.head.addEventListener("mousedown", e => {
       const h = e.target.closest(".rz"); if (!h) return;
@@ -355,7 +414,7 @@ class DataTable {
   setFilter(key, v) { const c = this.cols.find(x => x.key === key); this.fset(c, v); if (c._input) c._input.value = v || ""; this.filtersChanged(); }
   filtersChanged() {
     try { this.storeKey && localStorage.setItem(this.storeKey + ".f", JSON.stringify(this.f)); } catch {}
-    this.render(this.rows); this.onFilter && this.onFilter();
+    this.render(this.rows, false); this.onFilter && this.onFilter();
   }
   // does a row pass every column filter (except `skip`, used to count a dropdown's own options)?
   passes(r, skip) {
@@ -421,8 +480,10 @@ class DataTable {
     probe.remove();
     this.widths[key] = Math.max(48, Math.ceil(w)); this.applyWidths(); this.saveWidths();
   }
-  render(rows) {
+  render(rows, hold = true) {   // hold: keep the selected row where it is on screen (not when sorting or filtering)
     this.rows = rows;
+    const was = hold && [...this.body.children].find(tr => tr.row && this.isSel(tr.row) && this.inView(tr));
+    const heldAt = was && was.offsetTop - this.el.scrollTop, heldKey = was && this.key(was.row);
     const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
@@ -432,11 +493,14 @@ class DataTable {
       return this.pin(a) - this.pin(b) || r * this.sort.dir || String(a.id ?? "").localeCompare(String(b.id ?? ""), undefined, { numeric: true });
     });
     this.sorted = sorted;
-    if (this.virtual && sorted.length > 150) this.renderWindow(true);
-    else {
+    if (this.virtual && sorted.length > 150) {
+      const i = was ? sorted.findIndex(r => this.key(r) === heldKey) : -1;
+      this.renderWindow(true, i >= 0 ? { i, y: heldAt } : hold ? this.topRow() : null);
+    } else {
       this.vRange = null;
-      this.body.innerHTML = sorted.map(r => this.rowHtml(r)).join("") || `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>`;
+      setRows(this.body, sorted.length ? sorted.map(r => this.keyed(r)) : [{ key: "\0none", html: `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>` }]);
     }
+    this.highlight(this.lit);
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
     if (this.measured && this.el.clientWidth && this.cols.some(c => c.fitContent && !this.widths[c.key])) {
       const { scrollTop, scrollLeft } = this.el;   // rows are shorter while nothing wraps, which would move the scroll position
@@ -448,24 +512,45 @@ class DataTable {
       this.applyWidths();
       this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
     } else if (this.measured) this.applyWidths();
+    const now = was && [...this.body.children].find(tr => tr.row && this.key(tr.row) === heldKey);
+    if (now) this.el.scrollTop = now.offsetTop - heldAt;
     if (this.pickers) for (const p of this.pickers) p.refresh();
+  }
+  inView(tr) { const y = tr.offsetTop - this.el.scrollTop; return y + tr.offsetHeight > this.table.tHead.offsetHeight && y < this.el.clientHeight; }
+  keyed(r) { return { key: this.key(r), html: this.rowHtml(r), row: r }; }
+  highlight(pred) {
+    this.lit = pred;
+    for (const tr of this.body.children) tr.classList.toggle("hl", !!(pred && tr.row && pred(tr.row)));
   }
 }
 
 DataTable.prototype.rowHtml = function (r) {
   return `<tr ${this.rowAttrs(r)}>${this.cols.map(c => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.cell(r)}</td>`).join("")}</tr>`;
 };
-// virtual tables: put the rows around the scroll position in the page (force: even if they're already there)
-DataTable.prototype.renderWindow = function (force) {
-  if (!force && !this.vRange) return;
-  const rows = this.sorted, h = this.rowH || 40, top = this.el.scrollTop - this.table.tHead.offsetHeight;
-  const first = Math.max(0, Math.floor(top / h)), last = Math.min(rows.length, Math.ceil((top + this.el.clientHeight) / h) + 1);
-  if (!force && first >= this.vRange[0] && last <= this.vRange[1]) return;   // what's in view is already there
+// virtual tables: the first row in view, { i: its place in the list, y: where it is on screen }
+DataTable.prototype.topRow = function () {
+  const n = this.vRange ? [...this.body.querySelectorAll("tr:not(.vpad)")].findIndex(tr => this.inView(tr)) : -1;
+  return n < 0 ? null : { i: this.vRange[0] + n, y: this.body.querySelectorAll("tr:not(.vpad)")[n].offsetTop - this.el.scrollTop };
+};
+// virtual tables: put the rows around the scroll position in the page (force: even if they're already there).
+// at: { i, y } keeps row i at y; heights of rows that aren't in the page are a guess, so the scroll position alone can't
+DataTable.prototype.renderWindow = function (force, at) {
+  if (!this.vRange && !force) return;
+  const rows = this.sorted, h = this.rowH || 40, head = this.table.tHead.offsetHeight, bottom = this.el.scrollTop + this.el.clientHeight;
+  if (!force) {
+    const trs = this.body.querySelectorAll("tr:not(.vpad)"), z = trs[trs.length - 1];
+    if ((!this.vRange[0] || trs[0].offsetTop <= this.el.scrollTop + head) && (this.vRange[1] >= rows.length || z.offsetTop + z.offsetHeight >= bottom)) return;   // what's in view is already there
+    at = this.topRow();
+  }
+  const top = at ? at.i * h - (at.y - head) : this.el.scrollTop - head;
+  const first = Math.min(rows.length, Math.max(0, Math.floor(top / h))), last = Math.min(rows.length, Math.ceil((top + this.el.clientHeight) / h) + 1);
   const a = Math.max(0, first - 30), b = Math.min(rows.length, last + 30);   // extra either side: small scrolls don't re-render
-  const pad = px => px > 0 ? `<tr class="vpad"><td colspan="${this.cols.length}" style="height:${Math.round(px)}px;padding:0;border:0"></td></tr>` : "";
-  this.body.innerHTML = pad(a * h) + rows.slice(a, b).map(r => this.rowHtml(r)).join("") + pad((rows.length - b) * h);
+  const pad = (key, px) => px > 0 ? [{ key, html: `<tr class="vpad"><td colspan="${this.cols.length}" style="height:${Math.round(px)}px;padding:0;border:0"></td></tr>` }] : [];
+  setRows(this.body, [...pad("\0top", a * h), ...rows.slice(a, b).map(r => this.keyed(r)), ...pad("\0end", (rows.length - b) * h)]);
+  this.highlight(this.lit);
   this.vRange = [a, b];
   const trs = this.body.querySelectorAll("tr:not(.vpad)");   // rows wrap, so learn their average height from these
+  if (at && trs[at.i - a]) this.el.scrollTop = trs[at.i - a].offsetTop - at.y;
   if (trs.length > 10) {
     const z = trs[trs.length - 1], avg = (z.offsetTop + z.offsetHeight - trs[0].offsetTop) / trs.length;
     if (avg > 0 && Math.abs(avg - h) > 0.5) this.rowH = avg;
