@@ -164,7 +164,7 @@ const SinkTab = (() => {
     emphasize();
   }
   function sinkTip(r) { return Sink.tip(r, r.name); }
-  // the selected sink and the machines feeding it stand out on the map
+  // the selected sink and the machines feeding it are ringed on the map; the other sinks and machines fade (see fade below)
   function emphasize() {
     if (!map) return;
     const r = sel && rows.find(x => x.id === sel);
@@ -173,10 +173,14 @@ const SinkTab = (() => {
     for (const f of r.feeds) em.set(f.src, SINK_COLOR);
     map.setEmphasis(em);
   }
-  function pick(id) {
-    sel = sel === id ? null : id;
+  function select(id) {
+    sel = id;
     render(); emphasize();
-    if (sel) map.fitEmphasis(); else map.fit();
+    if (sel && map.emphasis) map.showLayersOf(map.emphasis.keys());
+  }
+  function pick(id, fromMap = false) {
+    tap("sink " + id, { on: () => sel === id, clear: () => select(null), frame: () => map.fitEmphasis(),
+      pick: () => { select(id); if (fromMap) sinkTable.reveal(r => r.id === id); } });
   }
 
   function init() {
@@ -208,7 +212,7 @@ const SinkTab = (() => {
         cell: r => `${r.srcs.size}<br><span class="muted sub">${esc([...r.recipes].join(", "))}</span>` },
       { key: "sinks", label: "Sinks", num: true, minW: 56, val: r => r.sinks.size, cell: r => r.sinks.size },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: render,
-         rowAttrs: r => `data-item="${esc(r.item)}"` });
+         key: r => r.item, rowAttrs: r => `data-item="${esc(r.item)}"` });
     sinkTable = new DataTable($("skSinks"), [
       { key: "name", label: "Sink", minW: 170, val: r => r.name, filter: { text: r => r.name },
         cell: r => `<span class="with-icon">${r.items[0] ? icon(r.items[0].item, "icon sm") : ""}${esc(r.name)}</span>` },
@@ -224,7 +228,7 @@ const SinkTab = (() => {
         filter: { value: r => r.on ? "Powered" : "No Power", noun: "", all: () => [{ value: "Powered" }, { value: "No Power" }], ord: true },
         cell: r => r.on ? `<span style="color:var(--ok)">Powered</span>` : `<span class="bad-text">No Power</span>` },
     ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", empty: "No AWESOME Sinks.", onFilter: render,
-         rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
+         isSel: r => r.id === sel, rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
     map = new MapView($("skMap"), {
       storeKey: "sk.map", layerMenu: true, world: { on: l => l.group === "Belts" || l.group === "Pipes" },
       // only the belts that end at a sink (their whole network, back to the machines)
@@ -232,16 +236,17 @@ const SinkTab = (() => {
         { key: "sinks", group: "Sinks", label: "AWESOME Sinks", color: SINK_COLOR, size: 6.5, shape: "drain", legend: "sinks" },
         { key: "feeds", group: "Sinks", label: "Machines feeding them", color: FEED_COLOR, size: 3.2 },
       ],
-      onClick: p => { if (p.layer === "sinks") pick(p.id); else { const s = [...(p.sinks || [])][0]; if (s) pick(s); } },
-      onHover: p => { for (const tr of $("skSinks").querySelectorAll("tr[data-sink]")) tr.classList.toggle("hl", !!p && (tr.dataset.sink === p.id || p.sinks?.has(tr.dataset.sink))); },
+      fade: p => !!sel && (p.layer === "sinks" ? p.id !== sel : p.layer === "feeds" && !p.sinks.has(sel)),
+      onClick: p => { const s = p.layer === "sinks" ? p.id : p.sinks?.has(sel) ? sel : [...(p.sinks || [])][0]; if (s) pick(s, true); },
+      onHover: p => sinkTable.highlight(p && (r => r.id === p.id || p.sinks?.has(r.id))),
     });
-    $("skSinks").addEventListener("click", e => { const tr = e.target.closest("tr[data-sink]"); if (tr) pick(tr.dataset.sink); });
+    onPick($("skSinks"), "tr[data-sink]", tr => pick(tr.dataset.sink));
     $("skSinks").addEventListener("mousemove", e => { const tr = e.target.closest("tr[data-sink]"); map.highlight(tr ? tr.dataset.sink : null); });
     $("skSinks").addEventListener("mouseleave", () => map.highlight(null));
     $("skItemClear").addEventListener("click", () => itemTable.clearFilters());
     $("skSinkClear").addEventListener("click", () => sinkTable.clearFilters());
     root.addEventListener("click", e => {
-      if (e.target.closest("[data-act=all]")) { e.preventDefault(); if (sel) pick(sel); return; }
+      if (e.target.closest("[data-act=all]")) { e.preventDefault(); if (sel) select(null); return; }
       const sb = e.target.closest("[data-g=range]");
       if (sb) { ui.range = +sb.dataset.v; saveUi(); render(); pollHistory(); }
     });
