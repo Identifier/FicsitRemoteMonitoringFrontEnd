@@ -283,9 +283,94 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // Sort and widths are remembered under storeKey.
 // virtual: only the rows in (and near) view are in the page, with spacers for the rest — for tables of thousands of
 // rows. Rows that aren't shown can't be found with querySelector: use reveal() to scroll to one.
+// Clicking the selected row clears it, but that click may be the first half of a double-click (select + fit), so the
+// clear waits out the double-click time; a dblclick handler calls cancel().
+const Deferred = {
+  t: null,
+  cancel() { clearTimeout(this.t); this.t = null; },
+  run(fn, wait) {
+    this.cancel();
+    const tab = activeTab;
+    if (wait) this.t = setTimeout(() => {
+      this.t = null;
+      if (activeTab === tab && !document.hidden) fn();
+    }, 500);
+    else fn();
+  },
+};
+// A new gesture supersedes a pending toggle, including map clicks, filters and tab changes.
+// A second press cancels before release, so a held second click cannot clear the selection mid-gesture.
+document.addEventListener("pointerdown", () => Deferred.cancel(), true);
+document.addEventListener("keydown", () => Deferred.cancel(), true);
+addEventListener("hashchange", () => Deferred.cancel());
+document.addEventListener("visibilitychange", () => { if (document.hidden) Deferred.cancel(); });
+// Normalize row/chip activation by stable key, even when a poll replaces a nested click target.
+(() => {
+  const selector = 'tr[data-row-key], .hb[data-pump], [data-node], [data-lay], .hb[data-key], button[data-g="grid"]';
+  const style = document.createElement("style"); style.textContent = selector + '{touch-action:manipulation}'; document.head.appendChild(style);
+  const hit = target => {
+    if (target.closest?.('input,select,a,.rh,.rz,#tab-inventory')) return null;
+    return target.closest?.(selector);
+  };
+  const keyOf = el => {
+    const d = el.dataset, pane = el.closest('.table-wrap,.hbars,#wLayout,#wGrids,#pgWorld')?.id || '';
+    const key = d.rowKey != null ? ['row',d.rowKey] : d.pump != null ? ['pump',d.pump] : d.node != null ? ['node',d.node]
+      : el.hasAttribute('data-lay') ? ['layout',d.k,d.c,d.id] : d.g === 'grid' ? ['grid',d.v] : ['bar',d.key];
+    return pane + ':' + JSON.stringify(key);
+  };
+  let press = null, last = null, nativeUntil = 0;
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (!e.isPrimary) { press = last = null; return; }
+    const el = hit(e.target);
+    press = el ? { id:e.pointerId, key:keyOf(el), x:e.clientX, y:e.clientY } : null;
+    if (!press) last = null;
+  }, true);
+  document.addEventListener('pointermove', e => {
+    if (press?.id === e.pointerId && Math.hypot(e.clientX-press.x,e.clientY-press.y)>8) press = last = null;
+  }, true);
+  document.addEventListener('pointercancel', () => { press = last = null; }, true);
+  document.addEventListener('pointerup', e => {
+    const p = press; if (!p || p.id !== e.pointerId) return;
+    press = null;
+    const el = hit(e.target), now = performance.now();
+    if (!el || keyOf(el) !== p.key) { last = null; return; }
+    const twice = last && last.key === p.key && now-last.t<500 && Math.hypot(e.clientX-last.x,e.clientY-last.y)<16;
+    last = twice ? null : {key:p.key,t:now,x:e.clientX,y:e.clientY}; nativeUntil=now+800;
+    el.dispatchEvent(new MouseEvent(twice?'dblclick':'click',{bubbles:true,cancelable:true,detail:twice?2:1,clientX:e.clientX,clientY:e.clientY,ctrlKey:e.ctrlKey,metaKey:e.metaKey}));
+  }, true);
+  document.addEventListener('click', e => { if (e.isTrusted && e.detail>0 && hit(e.target)) {e.preventDefault();e.stopImmediatePropagation();} }, true);
+  document.addEventListener('dblclick', e => { if (e.isTrusted && performance.now()<nativeUntil && hit(e.target)) {e.preventDefault();e.stopImmediatePropagation();} }, true);
+})();
+
+
+function replaceTableRows(body, html, keepHover = true) {
+  const template = document.createElement("template");
+  template.innerHTML = `<table><tbody>${html}</tbody></table>`;
+  const fresh = template.content.querySelector("tbody");
+  const old = new Map([...body.querySelectorAll("tr[data-row-key]")].map(tr => [tr.dataset.rowKey, tr]));
+  const nodes = [...fresh.children].map(tr => {
+    const prev = tr.dataset.rowKey != null && old.get(tr.dataset.rowKey);
+    if (!prev || prev.children.length !== tr.children.length) return tr;
+    old.delete(tr.dataset.rowKey);
+    const hovered = keepHover && prev.classList.contains("hl");
+    for (const a of [...prev.attributes]) if (!tr.hasAttribute(a.name)) prev.removeAttribute(a.name);
+    for (const a of tr.attributes) if (prev.getAttribute(a.name) !== a.value) prev.setAttribute(a.name, a.value);
+    if (hovered) prev.classList.add("hl");
+    [...tr.children].forEach((cell, i) => {
+      const p = prev.children[i];
+      if (p.className !== cell.className) p.className = cell.className;
+      if (p.innerHTML !== cell.innerHTML) p.innerHTML = cell.innerHTML;
+    });
+    return prev;
+  });
+  body.replaceChildren(...nodes);
+}
+
 class DataTable {
-  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual });
+  constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, pin = () => 0, onFilter, virtual = false, rowKey = r => r.id ?? r.name ?? r.item, selectedKey = () => null } = {}) {
+    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, pin, onFilter, virtual, rowKey, selectedKey });
+    el.style.overflowAnchor = "none";
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -422,6 +507,20 @@ class DataTable {
     this.widths[key] = Math.max(48, Math.ceil(w)); this.applyWidths(); this.saveWidths();
   }
   render(rows) {
+    const scrollTop = this.el.scrollTop, scrollLeft = this.el.scrollLeft;
+    const selection = this.selectedKey();
+    const sameSelection = selection === this.lastSelection;
+    const bounds = this.el.getBoundingClientRect();
+    const visibleTop = bounds.top + (this.table.tHead?.offsetHeight || 0);
+    const visible = tr => {
+      const r = tr.getBoundingClientRect();
+      return r.bottom > visibleTop && r.top < bounds.bottom;
+    };
+    const keyed = [...this.body.querySelectorAll("tr[data-row-key]")];
+    const selected = keyed.find(tr => tr.classList.contains("sel") && visible(tr));
+    const anchorRow = sameSelection && (selected || keyed.find(visible));
+    const anchor = anchorRow ? { key: anchorRow.dataset.rowKey, offset: anchorRow.getBoundingClientRect().top - bounds.top } : null;
+    this.lastSelection = selection;
     this.rows = rows;
     const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
@@ -435,7 +534,7 @@ class DataTable {
     if (this.virtual && sorted.length > 150) this.renderWindow(true);
     else {
       this.vRange = null;
-      this.body.innerHTML = sorted.map(r => this.rowHtml(r)).join("") || `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>`;
+      this.renderRows(sorted);
     }
     if (!this.measured && rows.length && this.el.clientWidth) this.measure();
     if (this.measured && this.el.clientWidth && this.cols.some(c => c.fitContent && !this.widths[c.key])) {
@@ -448,12 +547,36 @@ class DataTable {
       this.applyWidths();
       this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
     } else if (this.measured) this.applyWidths();
+    this.el.scrollTop = scrollTop; this.el.scrollLeft = scrollLeft;
+    if (anchor) {
+      const i = sorted.findIndex(r => this.keyOf(r) === anchor.key);
+      if (i >= 0) {
+        if (this.vRange && (i < this.vRange[0] || i >= this.vRange[1])) {
+          this.el.scrollTop = Math.max(0, this.table.tHead.offsetHeight + i * (this.rowH || 40) - anchor.offset);
+          this.renderWindow(true);
+        }
+        const tr = [...this.body.querySelectorAll("tr[data-row-key]")].find(tr => tr.dataset.rowKey === anchor.key);
+        if (tr) this.el.scrollTop += tr.getBoundingClientRect().top - this.el.getBoundingClientRect().top - anchor.offset;
+      }
+    }
+    if (this.vRange) this.renderWindow(false);
     if (this.pickers) for (const p of this.pickers) p.refresh();
   }
 }
 
+DataTable.prototype.keyOf = function (r) {
+  const key = this.rowKey(r);
+  return key == null ? null : String(key);
+};
 DataTable.prototype.rowHtml = function (r) {
-  return `<tr ${this.rowAttrs(r)}>${this.cols.map(c => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.cell(r)}</td>`).join("")}</tr>`;
+  const key = this.keyOf(r);
+  return `<tr ${this.rowAttrs(r)}${key == null ? "" : ` data-row-key="${esc(key)}"`}>${this.cols.map(c => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.cell(r)}</td>`).join("")}</tr>`;
+};
+// Keep stable row/cell identities across polls, including native double-click targets.
+DataTable.prototype.renderRows = function (rows, before = 0, after = 0) {
+  const pad = px => px > 0 ? `<tr class="vpad"><td colspan="${this.cols.length}" style="height:${Math.round(px)}px;padding:0;border:0"></td></tr>` : "";
+  const html = pad(before) + rows.map(r => this.rowHtml(r)).join("") + pad(after);
+  replaceTableRows(this.body, html || `<tr><td colspan="${this.cols.length}" class="muted">${this.empty}</td></tr>`);
 };
 // virtual tables: put the rows around the scroll position in the page (force: even if they're already there)
 DataTable.prototype.renderWindow = function (force) {
@@ -461,9 +584,8 @@ DataTable.prototype.renderWindow = function (force) {
   const rows = this.sorted, h = this.rowH || 40, top = this.el.scrollTop - this.table.tHead.offsetHeight;
   const first = Math.max(0, Math.floor(top / h)), last = Math.min(rows.length, Math.ceil((top + this.el.clientHeight) / h) + 1);
   if (!force && first >= this.vRange[0] && last <= this.vRange[1]) return;   // what's in view is already there
-  const a = Math.max(0, first - 30), b = Math.min(rows.length, last + 30);   // extra either side: small scrolls don't re-render
-  const pad = px => px > 0 ? `<tr class="vpad"><td colspan="${this.cols.length}" style="height:${Math.round(px)}px;padding:0;border:0"></td></tr>` : "";
-  this.body.innerHTML = pad(a * h) + rows.slice(a, b).map(r => this.rowHtml(r)).join("") + pad((rows.length - b) * h);
+  const a = Math.min(rows.length, Math.max(0, first - 30)), b = Math.max(a, Math.min(rows.length, last + 30));   // extra either side: small scrolls don't re-render
+  this.renderRows(rows.slice(a, b), a * h, (rows.length - b) * h);
   this.vRange = [a, b];
   const trs = this.body.querySelectorAll("tr:not(.vpad)");   // rows wrap, so learn their average height from these
   if (trs.length > 10) {

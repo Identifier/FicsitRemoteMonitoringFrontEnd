@@ -306,13 +306,14 @@ const Progression = (() => {
       else if (tipOn) { hideCargoPop(); tipOn = false; }
     });
     root.addEventListener("mouseleave", () => { if (tipOn) { hideCargoPop(); tipOn = false; } });
-    function selectNode(e) {
+    function selectNode(e, ensure = false) {
+      Deferred.cancel();
       const n = e.target.closest("[data-node]");
       const restoreFocus = n && e.target.matches('input[type="checkbox"]') ? n.dataset.node : null;
       if (n) {
         const name = n.dataset.node;
         const selected = ui.node.includes(name);
-        ui.node = restoreFocus || e.ctrlKey || e.metaKey
+        ui.node = ensure ? [name] : restoreFocus || e.ctrlKey || e.metaKey
           ? selected ? ui.node.filter(v => v !== name) : [...ui.node, name]
           : selected && ui.node.length === 1 ? [] : [name];
         // make sure what was picked is visible: its collectible layer, or both node layers
@@ -325,7 +326,16 @@ const Progression = (() => {
       render();
       if (restoreFocus) [...root.querySelectorAll("[data-node]")].find(row => row.dataset.node === restoreFocus)?.querySelector("input").focus();
     }
-    root.addEventListener("click", selectNode);
+    root.addEventListener("click", e => {
+      const n = e.target.closest("[data-node]");
+      if (!n || e.target.matches('input[type="checkbox"]') || e.ctrlKey || e.metaKey) { selectNode(e); return; }
+      if (e.detail > 1) return;
+      Deferred.run(() => selectNode(e), ui.node.length === 1 && ui.node[0] === n.dataset.node);
+    });
+    root.addEventListener("dblclick", e => {
+      if (!e.target.closest("[data-node]") || e.target.matches('input[type="checkbox"]') || e.ctrlKey || e.metaKey) return;
+      Deferred.cancel(); selectNode(e, true); map.fitEmphasis();
+    });
     root.addEventListener("contextmenu", e => {
       if (e.ctrlKey && e.button === 0 && e.target.closest("[data-node]")) {
         e.preventDefault();
@@ -341,6 +351,6 @@ const Progression = (() => {
       fast(); slow(); world();
       if (!timers.length) timers = [every(fast, 10000), every(slow, 60000), every(world, 300000)];
     },
-    hide() { timers.forEach(stopPoll); timers = []; },
+    hide() { Deferred.cancel(); map?.highlight(null); timers.forEach(stopPoll); timers = []; },
   };
 })();
