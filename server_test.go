@@ -127,6 +127,33 @@ func TestBottleneck(t *testing.T) {
 			t.Errorf("%s: %d networks, bottleneck %v, want %v", c.name, len(nets), got, c.want)
 		}
 	}
+	// … or a belt that carries less than the machines before it can make or the ones after it can take
+	buildings := []building{{'p', "Miner Mk.3", "miner", box{}}, {'o', "Storage Container", "store", box{}}, {'p', "Smelter", "s1", box{}}, {'p', "Smelter", "s2", box{}}, {'p', "Smelter", "s3", box{}}, {'p', "Smelter", "small", box{}}}
+	gives := map[string][]string{"miner": {"Ore"}, "store": {"Ore"}}
+	takes := map[string][4]float64{"Ore": {0, 0, 300, 300}}
+	rates := map[string]map[string][4]float64{"miner": {"Ore": {480, 480, 0, 0}}, "s1": takes, "s2": takes, "s3": takes, "small": {"Ore": {0, 0, 100, 100}}}
+	manifold := func(from string) []Obj {
+		return []Obj{b("5", "in", from, "split"), b("1", "stub1", "split", "s1"), b("5", "on", "split", "split2"), b("1", "stub2", "split2", "s2"), b("1", "stub3", "split2", "s3")}
+	}
+	for _, c := range []struct {
+		name string
+		want [][2]float64 // per piece: the machines before it make, the ones after it take
+		segs []Obj
+	}{
+		{"miner into storage", [][2]float64{{480, 0}}, []Obj{b("3", "a", "miner", "store")}},
+		{"miner into a machine that takes less", [][2]float64{{0, 0}}, []Obj{b("3", "a", "miner", "small")}},
+		{"storage into a machine", [][2]float64{{0, 300}}, []Obj{b("3", "a", "store", "s1")}},
+		{"manifold from storage", [][2]float64{{0, 900}, {0, 300}, {0, 0}, {0, 300}, {0, 300}}, manifold("store")},
+		{"manifold from a miner", [][2]float64{{0, 0}, {0, 300}, {0, 0}, {0, 300}, {0, 300}}, manifold("miner")},
+		{"merging onto a trunk", [][2]float64{{480, 0}, {0, 0}, {0, 0}}, []Obj{b("1", "stub", "miner", "merge"), b("5", "in", "store", "merge"), b("5", "on", "merge", "s1")}},
+	} {
+		out, _, _ := networks("belt", c.segs, joiners, buildings, nil, gives, rates)
+		for i, s := range out {
+			if got := [2]float64{s.Mk, s.Tk}; len(out) != len(c.want) || got != c.want[i] || s.BN != (got != [2]float64{}) {
+				t.Errorf("%s: %s: makes, takes %v (bottleneck %v), want %v", c.name, c.segs[i].ID, got, s.BN, c.want[i])
+			}
+		}
+	}
 }
 
 // The release download is checked before anything is written.

@@ -186,6 +186,8 @@ type logiSeg struct {
 	W   bool       `json:"w"`
 	N   string     `json:"n"`
 	BN  bool       `json:"bn,omitempty"` // a bottleneck: slower than a piece whose whole load it carries
+	Mk  float64    `json:"mk,omitempty"` // … or than what the machines before it can make (belts), items/min
+	Tk  float64    `json:"tk,omitempty"` // … or than what the machines after it can take
 	ID  string     `json:"id,omitempty"` // pipes only
 	// pipes, with head lift data (FRM PR #320): top height, fill, flow, fluid, run, height needed, head lift problem
 	Z  *float64 `json:"z,omitempty"`
@@ -208,6 +210,8 @@ type logiLift struct {
 	W  bool    `json:"w"`
 	N  string  `json:"n"`
 	BN bool    `json:"bn,omitempty"`
+	Mk float64 `json:"mk,omitempty"`
+	Tk float64 `json:"tk,omitempty"`
 }
 
 // networks: segs: belts (conveyor lifts included: they're belt pieces that go up) or pipes; joiners: splitters /
@@ -220,6 +224,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	uf := newUnionFind(len(segs))
 	touch := map[int]map[tag]int{}      // network root -> buildings at its ends: 1 = feeding it, 2 = fed by it
 	carried := map[int]map[string]int{} // network root -> items put on it: how many buildings do (pipes: the fluid in them)
+	at := make([][]string, 2*len(segs)) // piece end (2 x piece + end) -> the buildings there
 	addTouch := func(i int, t tag, in bool) {
 		r := uf.find(i)
 		if touch[r] == nil {
@@ -233,6 +238,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			}
 		}
 		touch[r][t] |= side
+		at[2*i+side-1] = append(at[2*i+side-1], t.id)
 	}
 	joint := newUnionFind(2 * len(segs)) // piece ends (2 x piece + end) that meet: each other, or on the same joiner
 	join := func(a, b int) { uf.union(a/2, b/2); joint.union(a, b) }
@@ -467,25 +473,60 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	for a := range joint {
 		meet[joint.find(a)] = append(meet[joint.find(a)], a)
 	}
-	faster := func(a int, same bool) bool { // is a faster piece reachable from piece end a (while the load stays the same)?
-		t, seen, todo := tier(segs[a/2].Name), map[int]bool{a / 2: true}, []int{a}
+	// walk: the piece ends reached from piece end a (while the load stays the same), each one's far end, until visit says stop
+	walk := func(a int, same bool, visit func(a int) bool) bool {
+		seen, todo := map[int]bool{a / 2: true}, []int{a}
 		for len(todo) > 0 {
 			a, todo = todo[len(todo)-1], todo[:len(todo)-1]
+			if visit(a) {
+				return true
+			}
 			if same && stop[a] {
 				continue
 			}
 			for _, b := range meet[joint.find(a)] {
-				if seen[b/2] || kind == "belt" && b%2 == a%2 { // belts: an end 1 only feeds an end 0
-					continue
+				if !seen[b/2] && (kind != "belt" || b%2 != a%2) { // belts: an end 1 only feeds an end 0
+					seen[b/2] = true
+					todo = append(todo, b^1)
 				}
-				if tier(segs[b/2].Name) > t {
-					return true
-				}
-				seen[b/2] = true
-				todo = append(todo, b^1)
 			}
 		}
 		return false
+	}
+	faster := func(a int, same bool) bool { // is a faster piece reachable from piece end a?
+		t := tier(segs[a/2].Name)
+		return walk(a, same, func(b int) bool { return tier(segs[b/2].Name) > t })
+	}
+	// A belt is also a bottleneck if it carries less than the machines before it can make (those whose whole output
+	// it gets: no splitter between) or than the ones after it can take (those it alone feeds: no merger between),
+	// unless the machines at its other side, by any way, take or make no more than it carries. Storage, stations
+	// and sinks there have no such limit.
+	can := func(a int, same bool) (sum float64, limited bool) { // what the machines reached from piece end a make (end 0) or take (end 1) at most
+		limited = true
+		met := map[string]bool{}
+		walk(a, same, func(a int) bool {
+			for _, id := range at[a] {
+				if met[id] {
+					continue
+				}
+				met[id] = true
+				v := 0.0
+				for item := range carried[uf.find(a/2)] {
+					v += rates[id][item][1+2*(a%2)]
+				}
+				sum, limited = sum+v, limited && v > 0
+			}
+			return false
+		})
+		return round(sum, 2), limited
+	}
+	short := func(a int, c float64) float64 { // what the machines on piece end a's side can make or take, if that's more than c and the other side isn't the limit
+		if sum, _ := can(a, true); sum > c+0.5 {
+			if other, limited := can(a^1, false); !limited || other > c+0.5 {
+				return sum
+			}
+		}
+		return 0
 	}
 	caps := pipeFlow
 	if kind == "belt" {
@@ -496,7 +537,13 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		s := &segs[i]
 		n := nets[uf.find(i)]
 		slow := tier(s.Name) < n.top && (faster(2*i, true) || faster(2*i+1, true) || kind == "pipe" && faster(2*i, false) && faster(2*i+1, false))
-		if c, ok := caps[tier(s.Name)]; ok && slow && (n.Cap == nil || c < *n.Cap) {
+		c, ok := caps[tier(s.Name)]
+		var mk, tk float64
+		if ok && kind == "belt" && rates != nil {
+			mk, tk = short(2*i, c), short(2*i+1, c)
+			slow = slow || mk+tk > 0
+		}
+		if ok && slow && (n.Cap == nil || c < *n.Cap) {
 			n.Cap = ptr(c) // the network's bottleneck: its slowest such piece
 		}
 		if isLift(s) { // drawn as a marker on the map, not a line
@@ -507,7 +554,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			lifts = append(lifts, logiLift{ID: s.ID, T: tier(s.Name), X: iround(at.X), Y: iround(at.Y),
 				H:  round(math.Abs(s.Location1.Z-s.Location0.Z)/100, 1),
 				Up: s.Location1.Z > s.Location0.Z, // items go from end 0 to end 1
-				P:  n.P, W: n.W, N: n.ID, BN: slow})
+				P:  n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk})
 			continue
 		}
 		pts := s.SplineData
@@ -518,7 +565,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for j, q := range pts {
 			xy[j] = [2]int64{iround(q.X), iround(q.Y)}
 		}
-		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID, BN: slow}
+		seg := logiSeg{T: tier(s.Name), Pts: xy, P: n.P, W: n.W, N: n.ID, BN: slow, Mk: mk, Tk: tk}
 		if kind == "pipe" {
 			seg.ID = s.ID
 		}
