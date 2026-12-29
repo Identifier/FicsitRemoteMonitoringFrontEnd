@@ -1053,8 +1053,8 @@ func computeLogistics() ([]byte, error) {
 	// what each building puts on a belt: a machine's or miner's products and whatever storage, a station or a freight
 	// platform holds; a nuclear plant's waste goes by the rods it burns (its waste slot is empty once a belt took it)
 	gives := map[string][]string{}
-	give := func(id, item string) {
-		if item != "" && items[item].Kind != "fluid" && !slices.Contains(gives[id], item) {
+	give := func(id, item string) { // ("Unassigned" is what FRM calls the product of a machine with no recipe)
+		if item != "" && item != "Unassigned" && items[item].Kind != "fluid" && !slices.Contains(gives[id], item) {
 			gives[id] = append(gives[id], item)
 		}
 	}
