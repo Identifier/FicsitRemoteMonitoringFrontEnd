@@ -752,17 +752,20 @@ function showPopAt(html, x, y) {
 
 // ---- cut-off text ------------------------------------------------------------------
 // Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
+// A table column can have more to say: what its header means (title), or more about a cell (tip), shown instead.
 // The Production machine rows have their own richer hover popup, so they're skipped.
 const CLIPPABLE = ".clamp, .cut > span, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 document.addEventListener("mousemove", e => {
   if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
   const el = e.target.closest(CLIPPABLE);
   const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-  if (clipped && el.textContent.trim()) {
-    const html = `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
-    cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY);
-  } else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
+  const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
+  const html = col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row)) ||
+    clipped && el.textContent.trim() && `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
+  if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
+  else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
 });
+addEventListener("wheel", () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });   // what it was about scrolls away
 
 // ---- expand any panel to full screen ------------------------------------------------
 // Every panel gets a button in its top-right corner that makes it fill the

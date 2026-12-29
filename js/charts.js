@@ -346,7 +346,8 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           filter? }] — a filter row under the headers:
+//           tip?(row) -> html, filter? }] — title and tip show in the hover popup, over the header and over a cell.
+// A filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
 //           multi-select dropdown; `all` lists every possible value (ones no row has are greyed out), otherwise the
@@ -373,7 +374,7 @@ class DataTable {
     this.widths = load(storeKey && storeKey + ".w") || {};
     this.auto = {}; this.measured = false; this.justResized = false;
     el.innerHTML = `<table class="dt"><colgroup></colgroup><thead><tr class="sort-row"></tr></thead><tbody></tbody></table>`;
-    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup");
+    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup"); this.table.dt = this;
     this.head = el.querySelector("thead tr"); this.body = el.querySelector("tbody");
     this.f = load(storeKey && storeKey + ".f") || {};   // column filters: key -> text or [values]
     if (cols.some(c => c.filter)) this.buildFilters();
@@ -502,7 +503,7 @@ class DataTable {
     this.late = 0;
     const was = hold && [...this.body.children].find(tr => tr.row && this.isSel(tr.row) && this.inView(tr));
     const heldAt = was && was.offsetTop - this.el.scrollTop, heldKey = was && this.key(was.row);
-    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
+    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
     const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {
