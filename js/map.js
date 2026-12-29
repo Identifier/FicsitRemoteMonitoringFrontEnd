@@ -323,7 +323,7 @@ function netTooltip(n, seg) {
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
-    (n.rates ? [["Supply", 0], ["Demand", 2]].map(([k, at]) => Pop.row(k, rateText(netRate(n, at)) + Pop.unit(belt ? "items/min" : "m³/min"))).join("") : "") +
+    (n.rates ? [["Supply", 0], ["Demand", 2]].map(([k, at]) => Pop.row(k, netRate(n, at) ? rateText(netRate(n, at)) + Pop.unit(belt ? "items/min" : "m³/min") : `<span class="muted">no machines</span>`)).join("") : "") +
     Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its machines make and take of what the network carries
       const v = n.rates?.[k] || [], r = [["makes", 0], ["takes", 2]].filter(([, at]) => v[at + 1]).map(([verb, at]) => `<small>${verb}</small> ${rateText([v[at], v[at + 1]])}`);
       return r.length ? r.map((t, i) => Pop.row(i ? "" : `${esc(k)} <small>×${c}</small>`, t)).join("") : Pop.row(esc(k), `×${c}`); }).join("") || Pop.note("nothing found")) +
