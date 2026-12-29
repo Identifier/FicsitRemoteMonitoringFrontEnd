@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -66,15 +67,26 @@ func TestBeltItems(t *testing.T) {
 	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) {
 		t.Fatalf("belt items: %+v", nets)
 	}
-	if r := nets[0].Rates; len(r) != 2 || *r["Smelter"] != [6]float64{25, 60, 0, 0, 2, 0} || *r["Constructor"] != [6]float64{0, 0, 4, 8, 0, 1} || *nets[1].Rates["Constructor"] != [6]float64{10, 15, 0, 0, 1, 0} {
-		t.Errorf("belt rates: %v %v, %v", *r["Smelter"], *r["Constructor"], nets[1].Rates)
+	type flows = map[string]map[string]*[3]float64 // item -> kind of machine -> now, at most, how many
+	want := func(what string, got, want flows) {
+		if !reflect.DeepEqual(got, want) {
+			g, _ := json.Marshal(got)
+			w, _ := json.Marshal(want)
+			t.Errorf("%s: %s, want %s", what, g, w)
+		}
 	}
+	want("belt producers", nets[0].Prod, flows{"Iron Ingot": {"Smelter": {25, 60, 2}}})
+	want("belt consumers", nets[0].Cons, flows{"Copper Ingot": {"Constructor": {4, 8, 1}}})
+	want("second belt producers", nets[1].Prod, flows{"Iron Rod": {"Constructor": {10, 15, 1}}})
+	want("second belt consumers", nets[1].Cons, nil)
 	// a pipe has no direction: its machines make or take the fluid in it
 	pipe := Obj{ID: "p", Name: "Pipeline Mk.1", Fluid: "Water", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: ptr("constructor"), ConnectedTo1: ptr("smelter1")}
 	rates = map[string]map[string][4]float64{"smelter1": {"Water": {50, 120, 0, 0}, "Fuel": {1, 1, 1, 1}}, "constructor": {"Water": {0, 0, 45, 90}}}
-	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 || len(nets[0].Rates) != 2 || *nets[0].Rates["Smelter"] != [6]float64{50, 120, 0, 0, 1, 0} || *nets[0].Rates["Constructor"] != [6]float64{0, 0, 45, 90, 0, 1} {
-		t.Errorf("pipe rates: %+v", nets)
+	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 {
+		t.Fatalf("pipe networks: %+v", nets)
 	}
+	want("pipe producers", nets[0].Prod, flows{"Water": {"Smelter": {50, 120, 1}}})
+	want("pipe consumers", nets[0].Cons, flows{"Water": {"Constructor": {45, 90, 1}}})
 }
 
 func TestAcceptsGzip(t *testing.T) {

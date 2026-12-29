@@ -169,12 +169,13 @@ type logiNet struct {
 	Touches ordered     `json:"touches"`
 	St      []string    `json:"st"`
 	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
-	// per kind of machine at its ends, what they make and take of what it carries: now and at most, per minute,
-	// then how many of them make and how many take
-	Rates  map[string]*[6]float64 `json:"rates,omitempty"`
-	Cap    *float64               `json:"cap"`
-	Box    [4]int64               `json:"box"`
-	HL     string                 `json:"hl,omitempty"`
+	// what it carries -> kind of machine at its ends -> what those make of it (its producers) or take of it (its
+	// consumers): now and at most, per minute, then how many of them
+	Prod   map[string]map[string]*[3]float64 `json:"prod,omitempty"`
+	Cons   map[string]map[string]*[3]float64 `json:"cons,omitempty"`
+	Cap    *float64                          `json:"cap"`
+	Box    [4]int64                          `json:"box"`
+	HL     string                            `json:"hl,omitempty"`
 	x0, y0 float64
 	x1, y1 float64
 	top    int // its fastest tier
@@ -436,26 +437,25 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			if storage[t.id] {
 				n.St = append(n.St, t.id)
 			}
-			var does [2]bool // makes, takes
 			for item := range carried[r] {
 				f := rates[t.id][item]
-				for k := range f { // a belt has a direction, a pipe takes what a machine makes of its fluid
-					if f[k] = round(f[k], 2); f[k] == 0 || kind == "belt" && side&(1+k/2) == 0 {
-						continue
+				for k, to := range [2]*map[string]map[string]*[3]float64{&n.Prod, &n.Cons} {
+					now, most := round(f[2*k], 2), round(f[2*k+1], 2)
+					if now == 0 && most == 0 || kind == "belt" && side&(1+k) == 0 {
+						continue // a belt has a direction, a pipe takes what a machine makes of its fluid
 					}
-					if n.Rates == nil {
-						n.Rates = map[string]*[6]float64{}
+					if *to == nil {
+						*to = map[string]map[string]*[3]float64{}
 					}
-					if n.Rates[t.name] == nil {
-						n.Rates[t.name] = &[6]float64{}
+					if (*to)[item] == nil {
+						(*to)[item] = map[string]*[3]float64{}
 					}
-					n.Rates[t.name][k] = round(n.Rates[t.name][k]+f[k], 2)
-					does[k/2] = true
-				}
-			}
-			for i, d := range does {
-				if d {
-					n.Rates[t.name][4+i]++
+					v := (*to)[item][t.name]
+					if v == nil {
+						v = &[3]float64{}
+						(*to)[item][t.name] = v
+					}
+					v[0], v[1], v[2] = round(v[0]+now, 2), round(v[1]+most, 2), v[2]+1
 				}
 			}
 		}

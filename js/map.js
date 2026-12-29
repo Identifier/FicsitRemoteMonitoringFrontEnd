@@ -300,7 +300,7 @@ function drawLogistics(mv, keep, hi, hover) {
 const BELT_IPM = { 1: 60, 2: 120, 3: 270, 4: 480, 5: 780, 6: 1200 }, PIPE_M3 = { 1: 300, 2: 600 };
 function netTooltip(n, seg) {
   if (!n) return "";
-  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t;
+  const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t, unit = belt ? "items/min" : "m³/min";
   const what = n.p && n.w ? "production + power" : n.p ? "production" : n.w ? "power" : "other";
   const kinds = Object.entries(n.touches);
   const run = !belt && seg?.hl && seg.r && hlRunOf(seg.r);
@@ -308,8 +308,8 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
-    (seg?.mk ? Pop.why("serious", `Bottleneck: the machines before it can make ${fmtRate(seg.mk)} items/min`) : "") +
-    (seg?.tk ? Pop.why("serious", `Bottleneck: the machines after it can take ${fmtRate(seg.tk)} items/min`) : "") +
+    (seg?.mk ? Pop.why("serious", `Bottleneck: the producers before it can make ${fmtRate(seg.mk)} items/min`) : "") +
+    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can take ${fmtRate(seg.tk)} items/min`) : "") +
     (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
@@ -317,22 +317,28 @@ function netTooltip(n, seg) {
        Pop.row("Flow", `${fmtRate(Math.abs(seg.f || 0))}${Pop.unit("m³/min")}`) : "") +
     (!belt && seg?.z != null ? Pop.row("Highest point", `${fmtNum(seg.z, 1)}${Pop.unit("m")}`) : "") +
     (!belt ? pipeHeadLift(seg) : "") +
-    (belt ? Pop.sec("Items on this network") + ((n.items || []).slice(0, 6).map(i => Pop.item(i, "")).join("") || Pop.note("unknown")) +
-      (n.items?.length > 6 ? Pop.note(`+${n.items.length - 6} more items`) : "") : "") +
+    [["prod", "Production", belt ? "unknown" : "no producers"], ["cons", "Consumption", "no consumers"]].map(([side, title, none]) => {   // what is put on it and taken off it
+      const list = sideRows(n, side, unit, side === "prod" && n.items || []);
+      return Pop.sec(title) + (list.slice(0, 6).join("") || Pop.note(none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : ""); }).join("") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
-    (n.rates ? [["make", 0], ["take", 2]].map(([verb, at]) => Pop.row(`Machines can ${verb}`, netRate(n, at) ? rateText(netRate(n, at), belt ? "items/min" : "m³/min") : `<span class="muted">no machines</span>`)).join("") : "") +
-    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its machines make and take of what the network carries
-      const v = n.rates?.[k] || [], r = [["make", 0], ["take", 2]].filter(([, at]) => v[at + 1]).map(([verb, at]) => `<small>can ${verb}</small> ${rateText([v[at], v[at + 1]])}`);
+    Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its producers and consumers make and take of what the network carries
+      const r = [["prod", "produce"], ["cons", "consume"]].map(([side, verb]) => [verb, [0, 1].map(i => Object.values(n[side] || {}).reduce((a, kinds) => a + (kinds[k]?.[i] || 0), 0))])
+        .filter(([, v]) => v[1]).map(([verb, v]) => `<small>can ${verb}</small> ${rateText(v)}`);
       return r.length ? r.map((t, i) => Pop.row(i ? "" : `${esc(k)} <small>×${c}</small>`, t)).join("") : Pop.row(esc(k), `×${c}`); }).join("") || Pop.note("nothing found")) +
     (kinds.length > 6 ? Pop.note(`+${kinds.length - 6} more kinds`) : "");
 }
 
-// what a network's machines make (at 0) and take (at 2) of what it carries, per minute: [now, if they ran non-stop at their clock speeds],
-// or null without such machines. Shown as what they can do, then what they do now
-const netRate = (n, at) => { const v = [0, 1].map(i => Object.values(n.rates || {}).reduce((s, r) => s + r[at + i], 0)); return v[1] ? v : null; };
+// what a network's producers make (side "prod") and its consumers take ("cons") of what it carries, the most first: per item
+// v = [now, if they ran non-stop at their clock speeds] per minute, and kinds = the same per kind of machine, with how many
+// there are. Shown as what they can do, then what they do now
+const netSide = (n, side) => Object.entries(n[side] || {}).map(([item, kinds]) => ({ item, kinds: Object.entries(kinds),
+  v: [0, 1].map(i => Object.values(kinds).reduce((a, k) => a + k[i], 0)) })).sort((a, b) => b.v[1] - a.v[1]);
+// a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
+const sideRows = (n, side, unit, put = []) => { const f = netSide(n, side);
+  return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">no producers</span>`))]; };
 const rateText = (v, unit = "") => `${fmtRate(v[1])} <small>${unit} · now ${fmtRate(v[0])}</small>`;
 
 // the head-lift lines of a pipe piece's popup: what pushes the fluid here, how high that reaches, and this piece

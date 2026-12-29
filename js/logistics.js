@@ -36,23 +36,29 @@ function makeNetTab(kind) {
     }
     return fluidOf.get(n.id) || "";
   };
-  // the popups over a network's Machines and Bottleneck cells. What its machines can make and take of what it carries, kind by kind…
-  const UNIT = BELT ? "items/min" : "m³/min", SIDES = [["make", 0, BELT ? "feeding it" : "on it"], ["take", 2, BELT ? "it feeds" : "on it"]];
-  const machinesPop = n => SIDES.map(([verb, at, where]) => { const all = netRate(n, at);
-    const kinds = Object.entries(n.rates || {}).filter(([, v]) => v[at + 1]).sort((a, b) => b[1][at + 1] - a[1][at + 1]);
-    return Pop.sec(`Machines ${where} can ${verb}`) + (all ? kinds.slice(0, 4).map(([k, v]) => Pop.row(`${esc(k)} <small>×${v[4 + at / 2]}</small>`, rateText([v[at], v[at + 1]], UNIT))).join("") +
-      (kinds.length > 4 ? Pop.note(`+${kinds.length - 4} more kinds`) : "") + (kinds.length > 1 ? Pop.row("Together", rateText(all, UNIT)) : "") : Pop.note("no machines")); }).join("");
-  // …and its pieces that are too slow, with what they'd have to carry
-  const capTip = n => { const bad = [...mySegs(), ...(BELT ? Logistics.lifts : [])].filter(s => s.n === n.id && s.bn), by = {}, top = Math.max(...Object.keys(n.tiers));
-    for (const s of bad) by[s.t] = (by[s.t] || 0) + 1;
-    const need = k => Math.max(0, ...bad.map(s => s[k] || 0)), other = bad.filter(s => !s.mk && !s.tk).length, per = v => `${fmtRate(v)}${Pop.unit(UNIT)}`;
-    return Pop.head("Bottleneck", { sub: n.cap ? "its pieces that are too slow: dashed yellow on the map" : "no piece is too slow for what it has to carry" }) +
-      (n.cap ? Pop.row("Slowest of them carries", per(n.cap)) + Pop.row("Pieces too slow", Object.entries(by).map(([t, c]) => `Mk.${t} ×${c}`).join(" · ")) +
-        (need("mk") ? Pop.row("Machines before them can make", per(need("mk"))) : "") + (need("tk") ? Pop.row("Machines after them can take", per(need("tk"))) : "") +
-        (other ? Pop.row(`Carry a faster ${noun}'s whole load`, `×${other}`) : "") : "") +
-      Pop.row(`Fastest ${noun} on the network`, `Mk.${top}${Pop.unit(`${fmtNum((BELT ? BELT_IPM : PIPE_M3)[top])} ${UNIT}`)}`) + machinesPop(n); };
   // what a network carries: a pipe's fluid, or the items the buildings feeding a belt put on it (worked out by the server)
   const carries = n => BELT ? n.items || [] : [fluid(n)].filter(Boolean), NOTHING = BELT ? "Unknown" : "Empty";
+  // its Production and Consumption columns: what is put on it and taken off it, with what its producers can make of that and
+  // its consumers take (a belt's items that only storage or a station puts on it have no rate)
+  const UNIT = BELT ? "items/min" : "m³/min", SIDE = { prod: ["Production", "Producers"], cons: ["Consumption", "Consumers"] };
+  const flows = (n, side) => { const f = netSide(n, side); return side === "prod" ? [...f, ...carries(n).filter(i => !f.some(x => x.item === i)).map(item => ({ item }))] : f; };
+  const most = (n, side) => netSide(n, side).reduce((a, f) => a + f.v[1], 0);
+  const flowCell = (n, side) => { const f = flows(n, side), all = most(n, side);   // one line whatever it carries: every icon, the names as far as they fit
+    return f.length ? `<span class="with-icon cut">${f.slice(0, 4).map(x => icon(x.item, "icon sm")).join("")}<span>${esc(f.map(x => x.item).join(", "))}</span>${all ? `<span class="end">${fmtRate(all)}</span>` : ""}</span>`
+      : `<span class="muted">${side === "prod" ? NOTHING.toLowerCase() : "–"}</span>`; };
+  // the popups over those cells and over Bottleneck: each kind of producer or consumer, with what it makes or takes
+  const sidePop = (n, side, sum) => { const f = netSide(n, side), rows = f.flatMap(x => x.kinds.map(([k, v]) => [x.item, k, v])).sort((a, b) => b[2][1] - a[2][1]);
+    return Pop.sec(SIDE[side][1]) + (rows.slice(0, 6).map(([item, k, v]) => Pop.row(`${esc(k)} <small>×${v[2]}</small>`, `${icon(item, "icon sm")} ${rateText(v, UNIT)}`)).join("") +
+      (rows.length > 6 ? Pop.note(`+${rows.length - 6} more`) : "") + (sum && rows.length > 1 ? Pop.row("Together", rateText([0, 1].map(i => f.reduce((a, x) => a + x.v[i], 0)), UNIT)) : "") || Pop.note("none")); };
+  const flowTip = (n, side) => { const rows = sideRows(n, side, UNIT, side === "prod" ? carries(n) : []);
+    return Pop.head(SIDE[side][0]) + (rows.length ? rows.slice(0, 8).join("") + (rows.length > 8 ? Pop.note(`+${rows.length - 8} more`) : "") + (n[side] ? sidePop(n, side) : "")
+      : Pop.note(side === "cons" ? "no consumers" : BELT ? "unknown: nothing feeding it says what it gives" : "empty")); };
+  const RATE = BELT ? BELT_IPM : PIPE_M3, speed = t => `Mk.${t}${Pop.unit(`${fmtNum(RATE[t])} ${UNIT}`)}`;
+  const capTip = n => { const t = Object.keys(n.tiers).map(Number), slow = Math.min(...t), cap = t.find(x => RATE[x] === n.cap);
+    return Pop.head("Bottleneck", { sub: n.cap ? "bottlenecks are dashed yellow on the map" : "none on this network" }) +
+      (cap > slow ? Pop.row("Slowest bottleneck", speed(cap)) : "") +   // the slowest one may be fine: a manifold's belts into its machines
+      Pop.row(`Slowest ${noun} on the network`, speed(slow)) + Pop.row(`Fastest ${noun} on the network`, speed(Math.max(...t))) +
+      sidePop(n, "prod", true) + sidePop(n, "cons", true); };
   // pipes: head lift per network (server.py): its worst pipe run or pump
   const HL_VALUES = ["Too high", "Near limit", "OK"], HL_PROBLEMS = ["Too high", "Near limit"];
   const hlOf = n => HL_TEXT[n.hl] || "OK";
@@ -200,13 +206,12 @@ function makeNetTab(kind) {
       </div></div>
       <section class="card map-panel lg-map"><div id="${id("Map")}"></div></section>`;
     const cols = [
-      { key: BELT ? "items" : "fluid", label: BELT ? "Items" : "Fluid", minW: BELT ? 150 : 104, val: r => carries(r)[0] || "~",
-        title: BELT ? "What the buildings feeding this network put on it (belts don't report what is on them)" : "",
-        filter: { value: r => carries(r).length ? carries(r) : NOTHING, noun: BELT ? "items" : "fluids", label: v => v === NOTHING ? v : icon(v, "icon sm") + esc(v) },
-        // one line whatever it carries: a long name is cut short and the rest is counted (hovering lists them, as the map does)
-        cell: r => { const c = carries(r); return c.length ? `<span class="with-icon cut">${icon(c[0], "icon sm")}<span>${esc(c[0])}</span>${c.length > 1 ? `<span class="muted sub">+${c.length - 1} more</span>` : ""}</span>`
-          : `<span class="muted">${NOTHING.toLowerCase()}</span>`; },
-        tip: r => carries(r).length > 1 && carries(r).map(i => Pop.item(i, "")).join("") },
+      { key: "prod", label: "Production", num: true, minW: BELT ? 160 : 138, val: r => most(r, "prod"), cell: r => flowCell(r, "prod"), tip: r => flowTip(r, "prod"),
+        title: `${BELT ? "What is put on this network (belts don't report what is on them, so it is what the buildings feeding it give)" : "The fluid in this network"}, and how much of it its producers can make per minute if they all ran non-stop at the clock speeds they are set to. It is not what the ${noun}s can carry: that is Tiers and Bottleneck. ${BELT ? "An item that only storage or a station puts on it has no rate. " : ""}Hover a row for each kind of producer and what it makes now`,
+        filter: { value: r => carries(r).length ? carries(r) : NOTHING, noun: BELT ? "items" : "fluids", label: v => v === NOTHING ? v : icon(v, "icon sm") + esc(v) } },
+      { key: "cons", label: "Consumption", num: true, minW: BELT ? 160 : 138, val: r => most(r, "cons"), cell: r => flowCell(r, "cons"), tip: r => flowTip(r, "cons"),
+        title: `What the consumers ${BELT ? "this network feeds" : "on this network"} take of ${BELT ? "its items" : "its fluid"}, and how much they can take per minute if they all ran non-stop at the clock speeds they are set to. ${BELT ? "Storage, stations and sinks have" : "A fluid buffer has"} no rate. Hover a row for each kind of consumer and what it takes now`,
+        filter: { value: r => flows(r, "cons").length ? flows(r, "cons").map(x => x.item) : "None", noun: BELT ? "items" : "fluids", label: v => v === "None" ? v : icon(v, "icon sm") + esc(v) } },
       { key: "feeds", label: "Feeds", minW: 90, val: r => feeds(r),
         filter: { value: r => feeds(r), noun: "feeds", all: () => Object.entries(FEEDS).map(([k, [l, c]]) => ({ value: k, label: `<i class="sw" style="background:${c}"></i> ${l}` })) }, cell: r => { const [l, c] = FEEDS[feeds(r)]; return `<span class="pill" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${l}</span>`; },
         tip: r => FEEDS[feeds(r)][2] && Pop.note(FEEDS[feeds(r)][2], "") },
@@ -217,12 +222,8 @@ function makeNetTab(kind) {
       { key: "tiers", label: "Tiers", minW: BELT ? 90 : 80, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `<i class="sw-line" style="background:${COLOR[t]}"></i> Mk.${t} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => esc(tierText(r)) },
       { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: r => capText(r), noun: "" }, tip: capTip,
-        title: `What its slowest piece that is too slow carries. A piece is too slow if it has to carry all that a faster one does${BELT ? ", or carries less than the machines before it can make or the ones after it can take. Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count unless a machine takes more than its belt carries" : ". A slow pipe off a junction into a machine doesn't count"}. Hover a row for more`,
+        title: `What its slowest piece that is too slow carries. A piece is too slow if it has to carry all that a faster one does${BELT ? ", or carries less than the producers before it can make or the consumers after it can take. Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count unless a machine takes more than its belt carries" : ". A slow pipe off a junction into a machine doesn't count"}. Hover a row for more`,
         val: r => r.cap || 0, cell: r => r.cap ? capText(r) : `<span class="muted">none</span>` },
-      { key: "machines", label: "Machines", num: true, minW: 170, tip: r => Pop.head("Machines") + machinesPop(r),
-        title: `What the machines ${BELT ? "feeding this network can make of its items, and what the ones it feeds can take of them" : "on this network can make of its fluid, and what the others can take of it"}, per minute, if they all ran non-stop at the clock speeds they are set to. It is not what the ${noun}s can carry: that is Tiers and Bottleneck. ${BELT ? "Storage, stations and sinks have" : "A fluid buffer has"} no rate. Hover a row for each kind of machine and what it makes or takes now. Sorts by the larger of the two`,
-        val: r => Math.max(netRate(r, 0)?.[1] || 0, netRate(r, 2)?.[1] || 0),
-        cell: r => SIDES.filter(([, at]) => netRate(r, at)).map(([verb, at]) => `<small class="muted">${verb}</small> ${fmtRate(netRate(r, at)[1])}`).join(` <small class="muted">·</small> `) || `<span class="muted">–</span>` },
       { key: "open", label: "Open ends", num: true, minW: 92,
         filter: { value: r => r.open ? "Has open ends" : "None", noun: "", get: () => ui.open, set: v => { ui.open = v; saveUi(); },
                   all: () => [{ value: "Has open ends" }, { value: "None" }] }, title: "Ends not connected to anything", val: r => r.open, cell: r => r.open ? `<span class="warn-text">${r.open}</span>` : `<span class="muted">0</span>` },
@@ -232,7 +233,7 @@ function makeNetTab(kind) {
                   all: () => HL_VALUES.map(v => ({ value: v, label: `<i class="sw" style="background:${{ "Too high": "var(--bad)", "Near limit": "var(--warn)", OK: "var(--ok)" }[v]}"></i> ${v}` })), ord: true },
         cell: r => !Logistics.headlift ? `<span class="muted">?</span>` : r.hl === "bad" ? `<span class="bad-text">Too high</span>` : r.hl === "warn" ? `<span class="warn-text">Near limit</span>` : `<span class="muted">OK</span>` }]),
     ];
-    table = new DataTable($(id("Nets")), cols, { sortKey: "machines", dir: -1, storeKey: P + ".sort", onFilter: () => render(),
+    table = new DataTable($(id("Nets")), cols, { sortKey: "prod", dir: -1, storeKey: P + ".sort", onFilter: () => render(),
          isSel: r => isSel("net", r.id), rowAttrs: r => `data-net="${esc(r.id)}" class="${isSel("net", r.id) ? "sel" : ""}"` });
     stTable = new DataTable($(id("Store")), [
       { key: "type", label: BELT ? "Storage" : "Buffer", minW: 150, val: r => STORAGE_ORDER.indexOf(r.type) + 1 || 99,
