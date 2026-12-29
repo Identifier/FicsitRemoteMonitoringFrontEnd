@@ -1002,14 +1002,25 @@ class MapView {
     this.canvas.addEventListener("pointerup", lift);
     this.canvas.addEventListener("pointercancel", lift);
     this.canvas.addEventListener("contextmenu", e => { e.preventDefault(); hideCargoPop(); MapCtx.open(this, e.clientX, e.clientY); });
-    this.canvas.addEventListener("wheel", e => {
+    // the wheel zooms, and so does a pinch on a trackpad: ctrl + wheel in small steps (Chrome, Firefox) or gesture events (Safari)
+    const zoom = (e, s) => {
       this.anim = null;
       if (this.following?.glide) this.following.glide.s1 = null;   // zooming by hand: following carries on, centred on the same thing at the new zoom
+      const { x, y } = spot(e), v = this.view;
+      s = Math.min(8, Math.max(0.04, s));
+      v.ox = x - (x - v.ox) * (s / v.s); v.oy = y - (y - v.oy) * (s / v.s); v.s = s; this.draw();
+    };
+    this.canvas.addEventListener("wheel", e => {
       e.preventDefault();
-      const r = this.canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = this.view;
-      const s = Math.min(8, Math.max(0.04, v.s * Math.exp(-e.deltaY * 0.0015)));
-      v.ox = mx - (mx - v.ox) * (s / v.s); v.oy = my - (my - v.oy) * (s / v.s); v.s = s; this.draw();
+      zoom(e, this.view.s * Math.exp(-e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.0015)));
     }, { passive: false });
+    let pinch = 0;   // the zoom a Safari pinch started at
+    for (const type of ["gesturestart", "gesturechange", "gestureend"]) this.canvas.addEventListener(type, e => {
+      e.preventDefault();
+      if (down.size > 1) return;   // two fingers on the map itself are pinching it already
+      if (type !== "gesturechange") pinch = type === "gesturestart" ? this.view.s : 0;
+      else { zoom(e, (pinch ||= this.view.s / e.scale) * e.scale); if (drag) drag = grip(drag.moved); }   // (a pointer that's down as well holds the map as zoomed)
+    });
     const hover = e => {   // what's under the pointer: its popup, its ring, its legend entry
       const r = this.canvas.getBoundingClientRect(), v = this.view;
       const ix = (e.clientX - r.left - v.ox) / v.s, iy = (e.clientY - r.top - v.oy) / v.s;
