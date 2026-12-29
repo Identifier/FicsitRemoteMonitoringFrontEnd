@@ -946,11 +946,40 @@ class MapView {
       addEventListener("resize", () => this.closeMenu());
     }
     new ResizeObserver(() => this.resize()).observe(this.canvas);
+    // one pointer (mouse, pen or finger) drags the map, two fingers pinch it; a press that doesn't move is a click
+    const down = new Map();   // the pointers that are down, where they are on the canvas
     let drag = null;
     const spot = e => { const cr = this.canvas.getBoundingClientRect(); return { x: e.clientX - cr.left, y: e.clientY - cr.top }; };
-    this.canvas.addEventListener("mousedown", e => { this.anim = null; drag = { x: e.clientX, y: e.clientY, ox: this.view.ox, oy: this.view.oy, moved: false }; this.dragging = true; this.canvas.classList.add("dragging"); });
-    addEventListener("mouseup", e => {
-      if (drag && !drag.moved && e.target === this.canvas) {   // a click, not a pan
+    const grip = moved => {   // where the map is held now: the pointer, or the middle of two and how far apart they are
+      const [a, b = a] = [...down.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), ...this.view, moved };
+    };
+    this.canvas.addEventListener("pointerdown", e => {
+      if (e.button) return;   // the right button opens the menu
+      this.canvas.setPointerCapture(e.pointerId);
+      this.anim = null; down.set(e.pointerId, spot(e));
+      if (down.size > 1) this.stopFollow();   // pinching moves the view like a drag does
+      drag = grip(down.size > 1); this.dragging = true; this.canvas.classList.add("dragging");
+    });
+    this.canvas.addEventListener("pointermove", e => {
+      if (down.has(e.pointerId)) {
+        down.set(e.pointerId, spot(e));
+        const g = grip(), v = this.view, slop = e.pointerType === "mouse" ? 3 : 8;
+        if (!drag.moved && Math.abs(g.x - drag.x) + Math.abs(g.y - drag.y) > slop) { drag.moved = true; this.stopFollow(); if (e.pointerType === "touch") leave(); }
+        if (drag.moved) {   // what was under the grip stays under it
+          v.s = drag.d ? Math.min(8, Math.max(0.04, drag.s * g.d / drag.d)) : drag.s;
+          v.ox = g.x - (drag.x - drag.ox) * (v.s / drag.s); v.oy = g.y - (drag.y - drag.oy) * (v.s / drag.s); this.draw();
+        }
+      }
+      if (e.pointerType !== "touch") hover(e);
+    });
+    const lift = e => {
+      if (!down.delete(e.pointerId)) return;
+      if (down.size) { drag = grip(true); return; }   // one finger of two is still down: it drags on
+      const click = !drag.moved && e.type === "pointerup";
+      drag = null; this.dragging = false; this.canvas.classList.remove("dragging");
+      if (click) {
+        if (e.pointerType === "touch") hover(e);   // a finger doesn't hover first: what it lifts off is what it clicks
         const { x: mx, y: my } = spot(e), was = this.clickAt, t0 = tapped.at;
         const net = this.hoverNet;   // the belt or pipe lit up under the cursor: that's what is clicked
         const aim = this.aim && Math.hypot(this.aim.x - mx, this.aim.y - my) < 16 && this.aim;   // the selection's arrow on the edge
@@ -968,14 +997,10 @@ class MapView {
         else if (!opts.onSpot?.(mx, my)) { this.wanted = null; this.unpick(); this.stopFollow(); if (opts.onClick) opts.onClick(null); }   // empty map: nothing is picked any more
         this.clickAt = tapped.at !== t0 && tapped.key ? { x: mx, y: my, key: tapped.key } : null;   // what this click tapped, and where
       }
-      drag = null; this.dragging = false; this.canvas.classList.remove("dragging");
-    });
-    addEventListener("mousemove", e => {
-      if (!drag) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; this.stopFollow(); }
-      if (drag.moved) { this.view.ox = drag.ox + dx; this.view.oy = drag.oy + dy; this.draw(); }   // a click doesn't nudge the map
-    });
+      if (e.pointerType === "touch") leave(true);   // a finger that's gone isn't hovering (its popup stays until the next touch)
+    };
+    this.canvas.addEventListener("pointerup", lift);
+    this.canvas.addEventListener("pointercancel", lift);
     this.canvas.addEventListener("contextmenu", e => { e.preventDefault(); hideCargoPop(); MapCtx.open(this, e.clientX, e.clientY); });
     this.canvas.addEventListener("wheel", e => {
       this.anim = null;
@@ -985,7 +1010,7 @@ class MapView {
       const s = Math.min(8, Math.max(0.04, v.s * Math.exp(-e.deltaY * 0.0015)));
       v.ox = mx - (mx - v.ox) * (s / v.s); v.oy = my - (my - v.oy) * (s / v.s); v.s = s; this.draw();
     }, { passive: false });
-    this.canvas.addEventListener("mousemove", e => {
+    const hover = e => {   // what's under the pointer: its popup, its ring, its legend entry
       const r = this.canvas.getBoundingClientRect(), v = this.view;
       const ix = (e.clientX - r.left - v.ox) / v.s, iy = (e.clientY - r.top - v.oy) / v.s;
       this.mouseWorld = { x: WORLD.x0 + ix / IMG * (WORLD.x1 - WORLD.x0), y: WORLD.y0 + iy / IMG * (WORLD.y1 - WORLD.y0) };
@@ -1012,11 +1037,16 @@ class MapView {
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
-    });
-    this.canvas.addEventListener("mouseleave", () => {
+    };
+    const leave = keepPop => {
       if (this.hoverNet) { this.hoverNet = null; opts.onNetHover && opts.onNetHover(null); }
       this.tipAt = null;
-      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); } hideCargoPop(); });
+      this.mouseWorld = null; this.goal = null; this.draw(); if (this.hoverId) { this.hoverId = null; opts.onHover && opts.onHover(null); this.draw(); }
+      if (!keepPop) hideCargoPop();
+    };
+    // mouseout, not mouseleave: Chrome moves a finger's touch to the nearest thing that listens for the mouse, and without this
+    // one a touch on the map next to the legend would land on the legend
+    this.canvas.addEventListener("mouseout", () => leave());
     mapImg.addEventListener("load", () => this.draw());
     this.renderButtons();
     for (const src of SOURCES) src.attach(this);

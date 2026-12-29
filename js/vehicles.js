@@ -455,8 +455,8 @@ const Vehicles = (() => {
     });
     canvas = vmap.canvas; ctx = vmap.ctx; view = vmap.view;   // screen = img * s + o  (CSS px)
 
-    canvas.addEventListener("mousemove", e => {   // hovering a marker highlights its row
-      if (vmap.dragging) return;
+    canvas.addEventListener("pointermove", e => {   // hovering a marker highlights its row
+      if (vmap.dragging || e.pointerType === "touch") return;
       const r = canvas.getBoundingClientRect(), hit = vehicleAt(e.clientX - r.left, e.clientY - r.top);
       setHover(hit ? hit.v.id : null);
     });

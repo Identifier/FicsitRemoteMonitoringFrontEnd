@@ -538,6 +538,7 @@
   .lay-extra { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .lay-hit { cursor: pointer; border-radius: 3px; }
   tbody tr, .hb, .lay-hit { touch-action: manipulation; }   /* double taps are ours, not the browser's zoom */
+  .mv-box canvas { touch-action: none; }   /* and so are drags and pinches on the map */
   :where(html:not(.still)) .lay-hit:hover { background: var(--accent-hover); } .lay-hit.on { background: var(--accent-sel); }
   #tab-power .hb[data-key] { cursor: pointer; border-radius: 4px; }
   .sw-line { display: inline-block; width: 16px; height: 4px; border-radius: 2px; flex: none; }
