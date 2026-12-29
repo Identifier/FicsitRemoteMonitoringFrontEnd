@@ -214,11 +214,6 @@ function makeNetTab(kind) {
         filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => Object.keys(r.touches)[0] || "",
         cell: r => { const e = Object.entries(r.touches); return e.length ? e.slice(0, 3).map(([k, n]) => `${n} × ${esc(k)}`).join("<br>") + (e.length > 3 ? `<br><span class="muted sub">+${e.length - 3} more</span>` : "") : `<span class="muted">nothing found</span>`; },
         tip: r => Object.keys(r.touches).length > 3 && Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
-      { key: "len", label: "Length", num: true, minW: 74, val: r => r.len, cell: r => km(r.len) },
-      { key: "segs", label: "Pieces", num: true, minW: 60, title: `${BELT ? "Belt" : "Pipe"} segments`, val: r => r.segs, cell: r => fmtNum(r.segs) },
-      ...(BELT ? [{ key: "lifts", label: "Lifts", num: true, minW: 54, title: "Conveyor lifts in this network (belt pieces that go up or down)", val: r => r.lifts || 0,
-        filter: { value: r => r.lifts ? "Has lifts" : "None", noun: "", all: () => [{ value: "Has lifts" }, { value: "None" }], ord: true },
-        cell: r => r.lifts ? fmtNum(r.lifts) : `<span class="muted">0</span>` }] : []),
       { key: "tiers", label: "Tiers", minW: BELT ? 90 : 80, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `<i class="sw-line" style="background:${COLOR[t]}"></i> Mk.${t} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => esc(tierText(r)) },
       { key: "cap", label: "Bottleneck", num: true, minW: 96, filter: { value: r => capText(r), noun: "" }, tip: capTip,
@@ -237,7 +232,7 @@ function makeNetTab(kind) {
                   all: () => HL_VALUES.map(v => ({ value: v, label: `<i class="sw" style="background:${{ "Too high": "var(--bad)", "Near limit": "var(--warn)", OK: "var(--ok)" }[v]}"></i> ${v}` })), ord: true },
         cell: r => !Logistics.headlift ? `<span class="muted">?</span>` : r.hl === "bad" ? `<span class="bad-text">Too high</span>` : r.hl === "warn" ? `<span class="warn-text">Near limit</span>` : `<span class="muted">OK</span>` }]),
     ];
-    table = new DataTable($(id("Nets")), cols, { sortKey: "len", dir: -1, storeKey: P + ".sort", onFilter: () => render(),
+    table = new DataTable($(id("Nets")), cols, { sortKey: "machines", dir: -1, storeKey: P + ".sort", onFilter: () => render(),
          isSel: r => isSel("net", r.id), rowAttrs: r => `data-net="${esc(r.id)}" class="${isSel("net", r.id) ? "sel" : ""}"` });
     stTable = new DataTable($(id("Store")), [
       { key: "type", label: BELT ? "Storage" : "Buffer", minW: 150, val: r => STORAGE_ORDER.indexOf(r.type) + 1 || 99,
