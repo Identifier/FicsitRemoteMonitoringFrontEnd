@@ -331,10 +331,12 @@
   .mv-menu .mv-sw .icon.sm, .mv-menu .mv-sw .vimg { width: 18px; height: 18px; margin: 0; }
   .mv-menu .pop-list { max-height: 60vh; }
   .mv-menu .pop-group { cursor: pointer; user-select: none; }
-  /* the exploration map's header keeps one height whether or not something is picked (no map resize on click) */
-  .g-map > .card-head { min-height: 30px; align-items: center; flex-wrap: nowrap; }
-  .g-map #pgNodeFilter { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .g-map #pgNodeFilter .b { padding: 2px 8px; font-size: 11px; margin-left: 4px; }
+  /* the Exploration header keeps one height whether or not something is picked (nothing under it moves on click) */
+  .g-world > .card-head { min-height: 30px; align-items: center; flex-wrap: nowrap; }
+  .g-world #pgNodeFilter { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .g-world #pgNodeFilter:has(.b) { display: flex; align-items: center; gap: 4px; }   /* a long list is cut short, not its button */
+  .g-world #pgNodeFilter b { overflow: hidden; text-overflow: ellipsis; }
+  .g-world #pgNodeFilter .b { padding: 2px 8px; font-size: 11px; margin-left: 4px; flex: none; }
   .mv-menu .pop-group:hover { color: var(--accent); }
   .mv-menu .pop-foot { gap: 8px; }
 
