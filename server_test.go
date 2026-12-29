@@ -75,6 +75,48 @@ func TestAcceptsGzip(t *testing.T) {
 	}
 }
 
+// a bottleneck is a piece slower than another whose whole load it carries: not after a splitter, nor before a merger
+func TestBottleneck(t *testing.T) {
+	joiners := []Obj{{ID: "split", Name: "Conveyor Splitter"}, {ID: "split2", Name: "Smart Splitter"}, {ID: "merge", Name: "Conveyor Merger"},
+		{ID: "cross", Name: "Pipeline Junction"}, {ID: "cross2", Name: "Pipeline T-Junction"}, {ID: "pump", Name: "Pipeline Pump Mk.2"}}
+	mk := func(name string) func(n, id, from, to string) Obj {
+		return func(n, id, from, to string) Obj {
+			return Obj{ID: id, Name: name + n, Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: &from, ConnectedTo1: &to}
+		}
+	}
+	b, p := mk("Conveyor Belt Mk."), mk("Pipeline Mk.")
+	for _, c := range []struct {
+		name, kind string
+		want       float64
+		segs       []Obj
+	}{
+		{"manifold", "belt", 0, []Obj{b("6", "in", "", "split"), b("6", "on", "split", ""), b("1", "stub", "split", "machine")}},
+		{"its last splitter", "belt", 0, []Obj{b("6", "in", "", "split"), b("1", "stub", "split", "machine")}},
+		{"slow trunk", "belt", 480, []Obj{b("6", "in", "", "split"), b("1", "stub", "split", "machine"), b("4", "mid", "split", "split2"), b("6", "on", "split2", "")}},
+		{"slow before a splitter", "belt", 120, []Obj{b("2", "in", "machine", "split"), b("4", "on", "split", "")}},
+		{"slow lift", "belt", 120, []Obj{b("5", "a", "", "lift"), mk("Conveyor Lift Mk.")("2", "lift", "a", "c"), b("5", "c", "lift", "")}},
+		{"slow end", "belt", 270, []Obj{b("5", "a", "", "z"), b("3", "z", "a", "")}},
+		{"slow start", "belt", 270, []Obj{b("3", "a", "", "z"), b("5", "z", "a", "")}},
+		{"merging onto a trunk", "belt", 0, []Obj{b("1", "stub", "machine", "merge"), b("4", "in", "", "merge"), b("5", "on", "merge", "")}},
+		{"slow after a merger", "belt", 480, []Obj{b("1", "stub", "machine", "merge"), b("5", "in", "", "merge"), b("4", "on", "merge", "")}},
+		{"load balancer", "belt", 0, []Obj{b("5", "in", "", "split"), b("3", "l", "split", "merge"), b("3", "r", "split", "merge"), b("5", "on", "merge", "")}},
+		{"slow in a balancer's branch", "belt", 270, []Obj{b("5", "in", "", "split"), b("5", "l", "split", "l2"), b("3", "l2", "l", "merge"), b("5", "r", "split", "merge"), b("5", "on", "merge", "")}},
+		{"slow pipe", "pipe", 300, []Obj{p("2", "a", "", "z"), p("1", "z", "c", "a"), p("2", "c", "", "z")}},
+		{"slow pipe past a pump", "pipe", 300, []Obj{p("2", "a", "", "pump"), p("1", "z", "machine", "pump")}},
+		{"pipe manifold", "pipe", 0, []Obj{p("2", "in", "", "cross"), p("2", "on", "cross", ""), p("1", "stub", "machine", "cross")}},
+		{"slow pipe trunk", "pipe", 300, []Obj{p("2", "in", "", "cross"), p("1", "mid", "cross2", "cross"), p("2", "on", "cross2", "")}},
+	} {
+		_, _, nets := networks(c.kind, c.segs, joiners, nil, nil, nil)
+		got := 0.0
+		if len(nets) == 1 && nets[0].Cap != nil {
+			got = *nets[0].Cap
+		}
+		if len(nets) != 1 || got != c.want {
+			t.Errorf("%s: %d networks, bottleneck %v, want %v", c.name, len(nets), got, c.want)
+		}
+	}
+}
+
 // The release download is checked before anything is written.
 func TestZipFiles(t *testing.T) {
 	sha := strings.Repeat("a", 40)

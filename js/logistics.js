@@ -23,7 +23,7 @@ function makeNetTab(kind) {
   const FEEDS = { production: ["Production", "var(--s1)"], power: ["Power", "var(--s4)"], both: ["Both", "var(--s3)", "Feeds production machines and generators"], other: ["Other", "var(--muted)"] };
   const passes = n => !table || table.passes(n);   // the Networks table's column filters (the map follows them too)
   const km = m => m >= 1000 ? `${fmtNum(m / 1000, 1)} km` : `${fmtNum(m)} m`;
-  const capText = n => n.cap ? `${fmtNum(n.cap)}${BELT ? "" : " m³"}/min` : "–";
+  const capText = n => n.cap ? `${fmtNum(n.cap)}${BELT ? "" : " m³"}/min` : "None";
   const tierText = n => Object.entries(n.tiers).sort().map(([t, c]) => `Mk.${t}${Object.keys(n.tiers).length > 1 ? ` ×${c}` : ""}`).join(" · ");
 
   // pipes: the fluid in each network (most of its pieces), worked out again when /logistics updates
@@ -203,7 +203,8 @@ function makeNetTab(kind) {
         cell: r => r.lifts ? fmtNum(r.lifts) : `<span class="muted">0</span>` }] : []),
       { key: "tiers", label: "Tiers", minW: BELT ? 90 : 80, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `<i class="sw-line" style="background:${COLOR[t]}"></i> Mk.${t} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => esc(tierText(r)) },
-      { key: "cap", label: "Bottleneck", num: true, minW: 96, filter: { value: r => capText(r), noun: "" }, title: "Most this network can carry: its slowest tier", val: r => r.cap || 0, cell: r => capText(r) },
+      { key: "cap", label: "Bottleneck", num: true, minW: 96, filter: { value: r => capText(r), noun: "" }, title: `Its slowest piece that has to carry all that a faster one does. ${BELT ? "Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count" : "A slow pipe off a junction into a machine doesn't count"}`,
+        val: r => r.cap || 0, cell: r => r.cap ? capText(r) : `<span class="muted">none</span>` },
       { key: "open", label: "Open ends", num: true, minW: BELT ? 80 : 72,
         filter: { value: r => r.open ? "Has open ends" : "None", noun: "", get: () => ui.open, set: v => { ui.open = v; saveUi(); },
                   all: () => [{ value: "Has open ends" }, { value: "None" }] }, title: "Ends not connected to anything", val: r => r.open, cell: r => r.open ? `<span class="warn-text">${r.open}</span>` : `<span class="muted">0</span>` },

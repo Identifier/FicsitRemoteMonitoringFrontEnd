@@ -265,11 +265,13 @@ function drawLogistics(mv, keep, hi, hover) {
   };
   for (const id of hi) outline(id, "#fa9549");                  // picked
   for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
-  if (mv.isOn("headlift")) for (const sev of ["warn", "bad"]) {   // pipe pieces above their head lift
-    const segs = Logistics.pipes.filter(b => b.hl === sev && keep(b) && mv.isOn("pipe" + b.t));
+  // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift
+  for (const [kind, is, color, width] of [["belt", b => b.bn, "#f2c14e", w], ["pipe", b => b.bn, "#f2c14e", w * 2.2],
+       ...(mv.isOn("headlift") ? ["warn", "bad"] : []).map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2])]) {
+    const segs = Logistics[kind + "s"].filter(b => is(b) && keep(b) && mv.isOn(kind + b.t));
     if (!segs.length) continue;
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = w * 2.2 + 4; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = sev === "bad" ? "#ef5f5f" : "#f2c14e"; ctx.lineWidth = w * 2.2 + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
   if (mv.isOn("lifts")) {
@@ -280,7 +282,7 @@ function drawLogistics(mv, keep, hi, hover) {
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "#0d1013"; ctx.lineWidth = on ? 2.5 : 1.5;
+      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : l.bn ? "#f2c14e" : "#0d1013"; ctx.lineWidth = on || l.bn ? 2.5 : 1.5;
       ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
@@ -306,6 +308,7 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
+    (seg?.bn ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
     (!belt && seg?.c != null ? (seg.fl ? Pop.item(seg.fl, `${Math.round(seg.c * 100)}%${Pop.unit("full")}`) : Pop.row("Holds", "empty")) +
@@ -316,7 +319,7 @@ function netTooltip(n, seg) {
       (n.items?.length > 6 ? Pop.note(`+${n.items.length - 6} more items`) : "") : "") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
-    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : "–") +
+    Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
     Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => Pop.row(esc(k), `×${c}`)).join("") || Pop.note("nothing found")) +
     (kinds.length > 6 ? Pop.note(`+${kinds.length - 6} more kinds`) : "");
