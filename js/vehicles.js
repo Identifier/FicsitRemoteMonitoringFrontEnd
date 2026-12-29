@@ -343,7 +343,7 @@ const Vehicles = (() => {
       onLeave(t.el, () => setHover(null));
       onPick(t.el, ROWS, ({ dataset: d }) => d.st ? pick(d.st, false, true) : pick(d.id));
     }
-    onPick($("statsVeh"), "[data-swaps]", () => table.setFilter("fuel", table.f.fuel?.includes(SWAP) ? [] : [SWAP]));
+    onPick($("statsVeh"), "[data-swaps]", () => { table.setFilter("fuel", table.f.fuel?.includes(SWAP) ? [] : [SWAP]); table.el.scrollTop = 0; });
   }
   // select a vehicle, or a station (null: nothing): its row and marker stand out. A vehicle: what's off its route fades
   function select(id, st = null) {
