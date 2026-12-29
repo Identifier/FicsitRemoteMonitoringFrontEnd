@@ -107,6 +107,8 @@ const Overview = (() => {
     // each stuck vehicle by name with its problem
     for (const v of veh.filter(v => v.status === "error"))
       add("bad", `${Vehicles.vehicleName(v)}${v.consist ? ` (${v.consist})` : ""}: ${Vehicles.vehicleProblem(v) || "autopilot error"}`, "vehicles", v.id);
+    const swaps = veh.filter(Vehicles.fuelSwap).length;   // possible, not known: FRM doesn't report the stations' Replace Differing Fuel setting
+    if (swaps) add("warn", `${swaps} vehicle${swaps === 1 ? " stops" : "s stop"} at stations stocked with different fuels — possible fuel swap, which would waste fuel at every stop`, "vehicles");
     const se = Progression.seState(d.getSpaceElevator?.[0]);
     if (se?.ready) add("ok", `Space Elevator phase ${se.n} is ready to send`, "progression");
     const hub = d.getHUBTerminal?.[0];
