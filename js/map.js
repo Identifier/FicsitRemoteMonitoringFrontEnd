@@ -323,16 +323,17 @@ function netTooltip(n, seg) {
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
     (n.open ? Pop.row("Open ends", `<span class="warn-text">${n.open}</span>`) : "") +
-    (n.rates ? [["Supply", 0], ["Demand", 2]].map(([k, at]) => Pop.row(k, netRate(n, at) ? rateText(netRate(n, at)) + Pop.unit(belt ? "items/min" : "m³/min") : `<span class="muted">no machines</span>`)).join("") : "") +
+    (n.rates ? [["make", 0], ["take", 2]].map(([verb, at]) => Pop.row(`Machines can ${verb}`, netRate(n, at) ? rateText(netRate(n, at), belt ? "items/min" : "m³/min") : `<span class="muted">no machines</span>`)).join("") : "") +
     Pop.sec("Connects to") + (kinds.slice(0, 6).map(([k, c]) => {   // and what its machines make and take of what the network carries
-      const v = n.rates?.[k] || [], r = [["makes", 0], ["takes", 2]].filter(([, at]) => v[at + 1]).map(([verb, at]) => `<small>${verb}</small> ${rateText([v[at], v[at + 1]])}`);
+      const v = n.rates?.[k] || [], r = [["make", 0], ["take", 2]].filter(([, at]) => v[at + 1]).map(([verb, at]) => `<small>can ${verb}</small> ${rateText([v[at], v[at + 1]])}`);
       return r.length ? r.map((t, i) => Pop.row(i ? "" : `${esc(k)} <small>×${c}</small>`, t)).join("") : Pop.row(esc(k), `×${c}`); }).join("") || Pop.note("nothing found")) +
     (kinds.length > 6 ? Pop.note(`+${kinds.length - 6} more kinds`) : "");
 }
 
-// what a network's machines make (at 0) and take (at 2) of what it carries, per minute: [now, at most], or null without such machines
+// what a network's machines make (at 0) and take (at 2) of what it carries, per minute: [now, if they ran non-stop at their clock speeds],
+// or null without such machines. Shown as what they can do, then what they do now
 const netRate = (n, at) => { const v = [0, 1].map(i => Object.values(n.rates || {}).reduce((s, r) => s + r[at + i], 0)); return v[1] ? v : null; };
-const rateText = v => v ? `${fmtRate(v[0])} <small class="muted">of ${fmtRate(v[1])}</small>` : `<span class="muted">–</span>`;
+const rateText = (v, unit = "") => `${fmtRate(v[1])} <small>${unit} · now ${fmtRate(v[0])}</small>`;
 
 // the head-lift lines of a pipe piece's popup: what pushes the fluid here, how high that reaches, and this piece
 function pipeHeadLift(seg) {

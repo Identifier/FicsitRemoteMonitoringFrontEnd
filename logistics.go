@@ -169,8 +169,9 @@ type logiNet struct {
 	Touches ordered     `json:"touches"`
 	St      []string    `json:"st"`
 	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
-	// per kind of machine at its ends, what they make and take of what it carries: now and at most, per minute
-	Rates  map[string]*[4]float64 `json:"rates,omitempty"`
+	// per kind of machine at its ends, what they make and take of what it carries: now and at most, per minute,
+	// then how many of them make and how many take
+	Rates  map[string]*[6]float64 `json:"rates,omitempty"`
 	Cap    *float64               `json:"cap"`
 	Box    [4]int64               `json:"box"`
 	HL     string                 `json:"hl,omitempty"`
@@ -435,6 +436,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			if storage[t.id] {
 				n.St = append(n.St, t.id)
 			}
+			var does [2]bool // makes, takes
 			for item := range carried[r] {
 				f := rates[t.id][item]
 				for k := range f { // a belt has a direction, a pipe takes what a machine makes of its fluid
@@ -442,12 +444,18 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 						continue
 					}
 					if n.Rates == nil {
-						n.Rates = map[string]*[4]float64{}
+						n.Rates = map[string]*[6]float64{}
 					}
 					if n.Rates[t.name] == nil {
-						n.Rates[t.name] = &[4]float64{}
+						n.Rates[t.name] = &[6]float64{}
 					}
 					n.Rates[t.name][k] = round(n.Rates[t.name][k]+f[k], 2)
+					does[k/2] = true
+				}
+			}
+			for i, d := range does {
+				if d {
+					n.Rates[t.name][4+i]++
 				}
 			}
 		}
