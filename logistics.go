@@ -169,12 +169,14 @@ type logiNet struct {
 	Touches ordered     `json:"touches"`
 	St      []string    `json:"st"`
 	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
-	Cap     *float64    `json:"cap"`
-	Box     [4]int64    `json:"box"`
-	HL      string      `json:"hl,omitempty"`
-	x0, y0  float64
-	x1, y1  float64
-	top     int // its fastest tier
+	// per kind of machine at its ends, what they make and take of what it carries: now and at most, per minute
+	Rates  map[string]*[4]float64 `json:"rates,omitempty"`
+	Cap    *float64               `json:"cap"`
+	Box    [4]int64               `json:"box"`
+	HL     string                 `json:"hl,omitempty"`
+	x0, y0 float64
+	x1, y1 float64
+	top    int // its fastest tier
 }
 
 type logiSeg struct {
@@ -212,22 +214,25 @@ type logiLift struct {
 // mergers or junctions / pumps / valves; storage: IDs of storage buildings, listed per network as "st" so the page can
 // link a network to its storage. Segments without both end locations are skipped. gives: building ID -> the items it
 // puts on a belt. FRM doesn't say what is on a belt, so a network's items are those of the buildings feeding it.
-func networks(kind string, segs []Obj, joiners []Obj, buildings []building, storage map[string]bool, gives map[string][]string) ([]logiSeg, []logiLift, []*logiNet) {
+// rates: building ID -> item or fluid -> what it makes now, makes at most, takes now, takes at most (per minute).
+func networks(kind string, segs []Obj, joiners []Obj, buildings []building, storage map[string]bool, gives map[string][]string, rates map[string]map[string][4]float64) ([]logiSeg, []logiLift, []*logiNet) {
 	segs = withEnds(segs)
 	uf := newUnionFind(len(segs))
-	touch := map[int]map[tag]bool{}     // network root -> buildings at its ends
-	carried := map[int]map[string]int{} // network root -> items put on it: how many buildings do
+	touch := map[int]map[tag]int{}      // network root -> buildings at its ends: 1 = feeding it, 2 = fed by it
+	carried := map[int]map[string]int{} // network root -> items put on it: how many buildings do (pipes: the fluid in them)
 	addTouch := func(i int, t tag, in bool) {
 		r := uf.find(i)
 		if touch[r] == nil {
-			touch[r], carried[r] = map[tag]bool{}, map[string]int{}
+			touch[r], carried[r] = map[tag]int{}, map[string]int{}
 		}
+		side := 2
 		if in { // items go from end 0 to end 1: this building's come in here
+			side = 1
 			for _, item := range gives[t.id] {
 				carried[r][item]++
 			}
 		}
-		touch[r][t] = true
+		touch[r][t] |= side
 	}
 	joint := newUnionFind(2 * len(segs)) // piece ends (2 x piece + end) that meet: each other, or on the same joiner
 	join := func(a, b int) { uf.union(a/2, b/2); joint.union(a, b) }
@@ -397,6 +402,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		n.Len += s.Length / 100 // metres
 		n.Tiers[tier(s.Name)]++
+		if kind == "pipe" && s.Fluid != "" && touch[r] != nil {
+			carried[r][s.Fluid]++
+		}
 		n.top = max(n.top, tier(s.Name))
 		if !s.Connected0 {
 			n.Open++
@@ -414,17 +422,34 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		n := nets[r]
 		names := map[string]int{}
 		n.St = []string{}
-		for t := range touch[r] {
+		for t, side := range touch[r] {
 			names[t.name]++
 			n.P = n.P || t.cat == 'p'
 			n.W = n.W || t.cat == 'w'
 			if storage[t.id] {
 				n.St = append(n.St, t.id)
 			}
+			for item := range carried[r] {
+				f := rates[t.id][item]
+				for k := range f { // a belt has a direction, a pipe takes what a machine makes of its fluid
+					if f[k] = round(f[k], 2); f[k] == 0 || kind == "belt" && side&(1+k/2) == 0 {
+						continue
+					}
+					if n.Rates == nil {
+						n.Rates = map[string]*[4]float64{}
+					}
+					if n.Rates[t.name] == nil {
+						n.Rates[t.name] = &[4]float64{}
+					}
+					n.Rates[t.name][k] = round(n.Rates[t.name][k]+f[k], 2)
+				}
+			}
 		}
 		sort.Strings(n.St)
 		nameOrder := mostFirst(names)
-		n.Items = mostFirst(carried[r])
+		if kind == "belt" {
+			n.Items = mostFirst(carried[r])
+		}
 		n.Touches = make(ordered, len(nameOrder))
 		for i, name := range nameOrder {
 			n.Touches[i] = kv{name, names[name]}
@@ -1098,14 +1123,38 @@ func computeLogistics() ([]byte, error) {
 	// what each building puts on a belt: a machine's or miner's products and whatever storage, a station or a freight
 	// platform holds; a nuclear plant's waste goes by the rods it burns (its waste slot is empty once a belt took it)
 	gives := map[string][]string{}
+	rates := map[string]map[string][4]float64{} // and what each machine makes and takes: now and at most, per minute
+	flow := func(id, item string, k int, now, most float64) {
+		if rates[id] == nil {
+			rates[id] = map[string][4]float64{}
+		}
+		f := rates[id][item]
+		f[k], f[k+1] = f[k]+now, f[k+1]+most
+		rates[id][item] = f
+	}
 	give := func(id, item string) { // ("Unassigned" is what FRM calls the product of a machine with no recipe)
 		if item != "" && item != "Unassigned" && items[item].Kind != "fluid" && !slices.Contains(gives[id], item) {
 			gives[id] = append(gives[id], item)
 		}
 	}
+	fuelOf := fuelPicker(gens)
 	for i := range gens {
 		for _, f := range gens[i].FuelInventory {
 			give(gens[i].ID, waste[f.Name].item)
+		}
+		full := gens[i] // the same generator at full power
+		full.RegulatedDemandProd = full.ProductionCapacity
+		if s := full.Supplement; s != nil {
+			full.Supplement = &Amount{Name: s.Name, CurrentConsumed: s.MaxConsumed}
+		}
+		for k, g := range []*Obj{&gens[i], &full} { // now, at most
+			for _, b := range generatorBurn(g, fuelOf, nil) {
+				v, to := [2]float64{}, 2
+				if v[k] = math.Abs(b.rate); b.rate < 0 { // nuclear waste: made, not taken
+					to = 0
+				}
+				flow(g.ID, b.item, to, v[0], v[1])
+			}
 		}
 	}
 	for _, l := range [][]Obj{fac, ext, store, d["getTruckStation"], d["getDroneStation"], d["getTrainStation"]} {
@@ -1113,6 +1162,12 @@ func computeLogistics() ([]byte, error) {
 			b := &l[i]
 			for _, a := range slices.Concat(b.Production, b.Inventory, b.OutputInventory) {
 				give(b.ID, a.Name)
+			}
+			for _, a := range b.Production {
+				flow(b.ID, a.Name, 0, a.CurrentProd, a.MaxProd)
+			}
+			for _, a := range b.Ingredients {
+				flow(b.ID, a.Name, 2, a.CurrentConsumed, a.MaxConsumed)
 			}
 			for _, p := range b.CargoInventory { // a train station's freight platforms
 				for _, a := range p.Inventory {
@@ -1131,9 +1186,9 @@ func computeLogistics() ([]byte, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		belts, lifts, bnets = networks("belt", append(append([]Obj{}, d["getBelts"]...), d["getLifts"]...), sm, buildings, storage, gives)
+		belts, lifts, bnets = networks("belt", append(append([]Obj{}, d["getBelts"]...), d["getLifts"]...), sm, buildings, storage, gives, rates)
 	}()
-	pipes, _, pnets = networks("pipe", rawPipes, append(append([]Obj{}, junctions...), pumps...), buildings, storage, nil)
+	pipes, _, pnets = networks("pipe", rawPipes, append(append([]Obj{}, junctions...), pumps...), buildings, storage, nil, rates)
 	names := map[string]string{}
 	for _, l := range [][]Obj{fac, ext, gens, other} {
 		for i := range l {

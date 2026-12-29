@@ -59,9 +59,21 @@ func TestBeltItems(t *testing.T) {
 	segs := []Obj{belt("b1", "smelter1", "merger"), belt("b2", "smelter2", "merger"), belt("b3", "merger", "constructor"), belt("b4", "constructor", "")}
 	buildings := []building{{'p', "Smelter", "smelter1", box{}}, {'p', "Smelter", "smelter2", box{}}, {'p', "Constructor", "constructor", box{}}}
 	gives := map[string][]string{"smelter1": {"Iron Ingot"}, "smelter2": {"Copper Ingot", "Iron Ingot"}, "constructor": {"Iron Rod"}}
-	_, _, nets := networks("belt", segs, []Obj{{ID: "merger"}}, buildings, nil, gives)
+	// and its machines' rates are what they make of that at its start and take of it at its end
+	rates := map[string]map[string][4]float64{"smelter1": {"Iron Ingot": {20, 30, 0, 0}, "Iron Ore": {0, 0, 20, 30}}, "smelter2": {"Iron Ingot": {5, 30, 0, 0}},
+		"constructor": {"Iron Rod": {10, 15, 0, 0}, "Iron Ingot": {10, 15, 0, 0}, "Copper Ingot": {0, 0, 4, 8}, "Wire": {0, 0, 9, 9}}}
+	_, _, nets := networks("belt", segs, []Obj{{ID: "merger"}}, buildings, nil, gives, rates)
 	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) {
-		t.Errorf("belt items: %+v", nets)
+		t.Fatalf("belt items: %+v", nets)
+	}
+	if r := nets[0].Rates; len(r) != 2 || *r["Smelter"] != [4]float64{25, 60, 0, 0} || *r["Constructor"] != [4]float64{0, 0, 4, 8} || *nets[1].Rates["Constructor"] != [4]float64{10, 15, 0, 0} {
+		t.Errorf("belt rates: %v %v, %v", *r["Smelter"], *r["Constructor"], nets[1].Rates)
+	}
+	// a pipe has no direction: its machines make or take the fluid in it
+	pipe := Obj{ID: "p", Name: "Pipeline Mk.1", Fluid: "Water", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: ptr("constructor"), ConnectedTo1: ptr("smelter1")}
+	rates = map[string]map[string][4]float64{"smelter1": {"Water": {50, 120, 0, 0}, "Fuel": {1, 1, 1, 1}}, "constructor": {"Water": {0, 0, 45, 90}}}
+	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 || len(nets[0].Rates) != 2 || *nets[0].Rates["Smelter"] != [4]float64{50, 120, 0, 0} || *nets[0].Rates["Constructor"] != [4]float64{0, 0, 45, 90} {
+		t.Errorf("pipe rates: %+v", nets)
 	}
 }
 
@@ -106,7 +118,7 @@ func TestBottleneck(t *testing.T) {
 		{"pipe manifold", "pipe", 0, []Obj{p("2", "in", "", "cross"), p("2", "on", "cross", ""), p("1", "stub", "machine", "cross")}},
 		{"slow pipe trunk", "pipe", 300, []Obj{p("2", "in", "", "cross"), p("1", "mid", "cross2", "cross"), p("2", "on", "cross2", "")}},
 	} {
-		_, _, nets := networks(c.kind, c.segs, joiners, nil, nil, nil)
+		_, _, nets := networks(c.kind, c.segs, joiners, nil, nil, nil, nil)
 		got := 0.0
 		if len(nets) == 1 && nets[0].Cap != nil {
 			got = *nets[0].Cap

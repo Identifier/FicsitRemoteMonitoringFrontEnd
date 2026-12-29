@@ -46,6 +46,7 @@ type Amount struct {
 	CurrentProd     float64
 	MaxProd         float64
 	CurrentConsumed float64
+	MaxConsumed     float64
 	Type            string
 	Inventory       []Amount // freight platform contents (CargoInventory)
 }

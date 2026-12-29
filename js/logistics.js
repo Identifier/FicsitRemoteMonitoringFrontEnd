@@ -205,6 +205,9 @@ function makeNetTab(kind) {
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => esc(tierText(r)) },
       { key: "cap", label: "Bottleneck", num: true, minW: 96, filter: { value: r => capText(r), noun: "" }, title: `Its slowest piece that has to carry all that a faster one does. ${BELT ? "Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count" : "A slow pipe off a junction into a machine doesn't count"}`,
         val: r => r.cap || 0, cell: r => r.cap ? capText(r) : `<span class="muted">none</span>` },
+      ...[["Supply", 0, BELT ? "feeding it make" : "on it make"], ["Demand", 2, BELT ? "it feeds take" : "on it take"]].map(([label, at, verb]) => (
+        { key: label.toLowerCase(), label, num: true, minW: 112, title: `What the machines ${verb} of what it carries, ${BELT ? "items" : "m³"} per minute: now, and at most at their clock speeds. Storage, stations and sinks have no rate`,
+          val: r => netRate(r, at)?.[1] || 0, cell: r => rateText(netRate(r, at)) })),
       { key: "open", label: "Open ends", num: true, minW: BELT ? 80 : 72,
         filter: { value: r => r.open ? "Has open ends" : "None", noun: "", get: () => ui.open, set: v => { ui.open = v; saveUi(); },
                   all: () => [{ value: "Has open ends" }, { value: "None" }] }, title: "Ends not connected to anything", val: r => r.open, cell: r => r.open ? `<span class="warn-text">${r.open}</span>` : `<span class="muted">0</span>` },
