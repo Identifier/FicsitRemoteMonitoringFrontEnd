@@ -113,6 +113,7 @@ const Vehicles = (() => {
   // port states while the drone itself isn't flying (speed ~0); a flying drone is always "moving"
   const DRONE_STATUS = { "En Route": "docking", "Taking Off": "docking", "Docking": "docking", "Docked": "stopped",
                          "Loading": "docking", "Unloading": "docking", "Not Enough Fuel": "error", "Cannot Unload": "error" };
+  const droneSeen = new Map();   // drone id → the drone as last made here (on whichever tab), for the ports' visitors (portState)
   function fromDrone(d) {
     const id = d.ID || "Drone_" + d.HomeStation;
     travelled(id, d.location);
@@ -127,7 +128,7 @@ const Vehicles = (() => {
     const dest = d.CurrentDestination && d.CurrentDestination !== "No Destination" ? d.CurrentDestination : "";
     const stops = [d.HomeStation, d.HasPairedStation ? d.PairedStation : null].filter(Boolean);
     const inv = (d.Inventory || []).filter(i => i.Amount > 0);
-    return {
+    const v = {
       id, type: "Drone", name: d.Name, status, error: portStatus, speed, home: d.HomeStation, dest,
       route: stops.map(s => ({ name: s, next: s === dest })), nextStop: dest,
       autopilot: true, driver: "",
@@ -135,6 +136,8 @@ const Vehicles = (() => {
       fill: Math.min(1, inv.reduce((a, i) => a + i.Amount / (i.MaxAmount || i.Amount), 0) / TYPES.Drone.slots),
       loc: d.location, rot: headingToCanvas(d.location.rotation), rail: false, air: true,
     };
+    droneSeen.set(id, v);
+    return v;
   }
 
   // fluids (by the game's item list) are shown in m³
@@ -272,6 +275,18 @@ const Vehicles = (() => {
       filter: { noun: "", value: v => v.fill <= 0 ? "Empty" : v.fill >= 0.999 ? "Full" : "Partial" } },
   ];
 
+  // A drone port's status is the port's: what the game shows on it, which follows its own drone (En Route, Unloading,
+  // No Drone ...), or what another port's drone is doing at this one when that's the bigger news. Never Cannot Unload: that's
+  // a drone's trouble, shown on the drone; the port is only full, Idle as any station with nothing to do. A visitor only
+  // counts while its home port still says what it said when the drone was made (the drones aren't fetched on every tab).
+  const PORT_NEWS = ["Not Enough Fuel", "Unloading", "Loading", "Docking", "Taking Off", "En Route", "Cannot Unload"];   // biggest first
+  function portState(s) {
+    const raw = s.DroneStatus || "No Drone", news = t => PORT_NEWS.indexOf(t) + 1 || 99;
+    const here = [...droneSeen.values()].filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && atStation(v, s) && nearestStation(v).s === s &&
+      v.error === dronePorts.find(p => p.Name === v.home)?.DroneStatus).sort((a, b) => news(a.error) - news(b.error));
+    const top = here[0] && news(here[0].error) < news(raw) ? here[0].error : raw, text = top === "Cannot Unload" ? "Idle" : top;
+    return { text, st: DRONE_STATUS[text] || "stopped", here };
+  }
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
@@ -279,6 +294,7 @@ const Vehicles = (() => {
     for (const i of kind === "train" ? (s.CargoInventory || []).flatMap(p => p.Inventory || []) : kind === "drone" ? [...s.InputInventory || [], ...s.OutputInventory || []] : s.Inventory || [])
       if (i.Amount > 0) sum[i.Name] = (sum[i.Name] || 0) + i.Amount;
     const busy = kind === "train" && (s.CargoInventory || []).map(p => p.LoadingStatus).find(x => x && !/^(Idle|Empty Platform)$/.test(x));
+    const port = kind === "drone" && portState(s), status = Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? s.LoadMode || "Idle" : port ? port.text : busy || "Idle";
     // its two settings: "?" where FRM doesn't report one yet, null where there's none. Whether a truck station loads or unloads
     // (FRM's LoadMode only says Transferring or Idle) and whether it replaces differing fuel (a ForceVehicleFuelType was asked for)
     const modes = kind === "truck" ? [s.LoadMode] : kind === "train" ? (s.CargoInventory || []).map(p => p.LoadingMode) : [];
@@ -286,9 +302,8 @@ const Vehicles = (() => {
       mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || (kind === "truck" ? "?" : null),
       replace: kind !== "truck" ? null : typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : "?",
       fuel: kind === "train" ? null : (s.FuelInventory || []).filter(f => f.Amount > 0),
-      status: Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? s.LoadMode || "Idle" : kind === "drone" ? s.DroneStatus || "No Drone" : busy || "Idle" };
+      status, st: status === "No power" ? "error" : port ? port.st : status === "Idle" ? "stopped" : "docking", port };
   }));
-  const ST_IDLE = /^(Idle|No Drone|Docked|Cannot Unload)$/, ST_BAD = /^(No power|Not Enough Fuel)$/;
   // the vehicles on a station's route that may swap fuel there (see fuelSwap)
   const swapsAt = r => (sVehicles.get(r.id) || []).filter(v => fuelSwap(v)?.some(x => x.s.ID === r.id));
   const ST_COLS = [   // sorted by type, then name, at first: neither changes, so rows stay put
@@ -298,8 +313,9 @@ const Vehicles = (() => {
     { key: "type", label: "Type", minW: 124, val: r => Object.keys(ST_TYPES).indexOf(r.type) + " " + r.s.Name,
       cell: r => `<span class="with-icon">${icon(ST_TYPES[r.type], "icon sm")}${clamp(ST_TYPES[r.type])}</span>`,
       filter: { noun: "types", value: r => ST_TYPES[r.type], all: () => Object.values(ST_TYPES).map((value, ord) => ({ value, ord, label: icon(value, "icon sm") + value })) } },
-    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform)", val: r => r.status,
-      cell: r => `<span class="pill s-${ST_BAD.test(r.status) ? "error" : ST_IDLE.test(r.status) ? "stopped" : "docking"}">${esc(r.status)}</span>`,
+    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform; a drone port: where its drone is at, or what a visiting drone is doing)", val: r => r.status,
+      cell: r => `<span class="pill s-${r.st}">${esc(r.status)}</span>`,
+      tip: r => r.port.here?.length && stationPop(r, r.port.here.map(v => Pop.row("Here now", `${esc(vehicleName(v))} · ${esc(v.error)}`)).join("")),
       filter: { noun: "statuses", value: r => r.status } },
     { key: "mode", label: "Mode", minW: 62, title: "Whether the station loads vehicles or unloads them (a train station: its freight platforms)", val: r => r.mode || "~", cell: r => setting(r.mode),
       tip: r => stationPop(r, Pop.row("Load / Unload", setting(r.mode)) + (r.kind === "train" ? (r.s.CargoInventory || []).map((p, i) => Pop.row(`Platform ${i + 1}`, esc(p.LoadingMode || "–"))).join("")
@@ -513,7 +529,7 @@ const Vehicles = (() => {
   const fixName = s => { try { return typeof s === "string" && /[ÃÂ]/.test(s) ? decodeURIComponent(escape(s)) : s; } catch { return s; } };
   const fixNames = list => (list || []).map(x => x && x.Name ? { ...x, Name: fixName(x.Name) } : x);
   const setDronePorts = ports => {
-    dronePorts = fixNames(ports); stationStatus.drone = "ready";
+    dronePorts = fixNames(ports); stationStatus.drone = "ready"; droneSeen.clear();   // their drones are made next (fromDrone)
     for (const listener of stationListeners) listener();
   };
 
@@ -732,7 +748,7 @@ const Vehicles = (() => {
           Pop.items(pl.Inventory, { max: 6 })).join("") || Pop.note("no freight platforms")) + Pop.where(s.location);
     }
     const paired = s.PairedStation && s.PairedStation !== "None" ? esc(s.PairedStation) : `<span class="warn-text">not paired</span>`;
-    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: s.DroneStatus || "No drone", color: STATION_COLOR.drone }) + stationWhy(kind, s) +
+    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: portState(s).text, color: STATION_COLOR.drone }) + stationWhy(kind, s) +
       Pop.sec("Port") + Pop.row("Paired with", paired) + stationPower(s) +
       ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory) : "") +
       Pop.sec("To send") + Pop.items(s.InputInventory) + Pop.sec("Received") + Pop.items(s.OutputInventory) + Pop.where(s.location);
