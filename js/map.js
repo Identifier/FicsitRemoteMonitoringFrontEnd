@@ -312,6 +312,8 @@ function netTooltip(n, seg) {
        Pop.row("Flow", `${fmtRate(Math.abs(seg.f || 0))}${Pop.unit("m³/min")}`) : "") +
     (!belt && seg?.z != null ? Pop.row("Highest point", `${fmtNum(seg.z, 1)}${Pop.unit("m")}`) : "") +
     (!belt ? pipeHeadLift(seg) : "") +
+    (belt ? Pop.sec("Items on this network") + ((n.items || []).slice(0, 6).map(i => Pop.item(i, "")).join("") || Pop.note("unknown")) +
+      (n.items?.length > 6 ? Pop.note(`+${n.items.length - 6} more items`) : "") : "") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : "–") +

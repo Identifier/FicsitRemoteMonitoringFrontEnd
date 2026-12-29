@@ -36,6 +36,8 @@ function makeNetTab(kind) {
     }
     return fluidOf.get(n.id) || "";
   };
+  // what a network carries: a pipe's fluid, or the items the buildings feeding a belt put on it (worked out by the server)
+  const carries = n => BELT ? n.items || [] : [fluid(n)].filter(Boolean), NOTHING = BELT ? "Unknown" : "Empty";
   // pipes: head lift per network (server.py): its worst pipe run or pump
   const HL_VALUES = ["Too high", "Near limit", "OK"], HL_PROBLEMS = ["Too high", "Near limit"];
   const hlOf = n => HL_TEXT[n.hl] || "OK";
@@ -183,9 +185,12 @@ function makeNetTab(kind) {
       </div></div>
       <section class="card map-panel lg-map"><div id="${id("Map")}"></div></section>`;
     const cols = [
-      ...(BELT ? [] : [{ key: "fluid", label: "Fluid", minW: 104, val: r => fluid(r) || "~",
-        filter: { value: r => fluid(r) || "Empty", noun: "fluids", label: v => v === "Empty" ? v : icon(v, "icon sm") + esc(v) },
-        cell: r => fluid(r) ? `<span class="with-icon">${icon(fluid(r), "icon sm")}${esc(fluid(r))}</span>` : `<span class="muted">empty</span>` }]),
+      { key: BELT ? "items" : "fluid", label: BELT ? "Items" : "Fluid", minW: BELT ? 150 : 104, val: r => carries(r)[0] || "~",
+        title: BELT ? "What the buildings feeding this network put on it (belts don't report what is on them)" : "",
+        filter: { value: r => carries(r).length ? carries(r) : NOTHING, noun: BELT ? "items" : "fluids", label: v => v === NOTHING ? v : icon(v, "icon sm") + esc(v) },
+        // one line whatever it carries: a long name is cut short and the rest is counted (hovering the count lists them, as the map does)
+        cell: r => { const c = carries(r); return c.length ? `<span class="with-icon cut">${icon(c[0], "icon sm")}<span>${esc(c[0])}</span>${c.length > 1 ? `<span class="muted sub" title="${esc(c.join(", "))}">+${c.length - 1} more</span>` : ""}</span>`
+          : `<span class="muted">${NOTHING.toLowerCase()}</span>`; } },
       { key: "feeds", label: "Feeds", minW: 90, val: r => feeds(r),
         filter: { value: r => feeds(r), noun: "feeds", all: () => Object.entries(FEEDS).map(([k, [l, c]]) => ({ value: k, label: `<i class="sw" style="background:${c}"></i> ${l}` })) }, cell: r => { const [l, c, t] = FEEDS[feeds(r)]; return `<span class="pill" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)"${t ? ` title="${t}"` : ""}>${l}</span>`; } },
       { key: "touches", label: "Connects", minW: BELT ? 140 : 120, title: "Buildings at the ends of this network, storage included",

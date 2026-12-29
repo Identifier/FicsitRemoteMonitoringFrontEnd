@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,20 @@ func TestTier(t *testing.T) {
 		if got := tier(name); got != want {
 			t.Errorf("tier(%q) = %d, want %d", name, got, want)
 		}
+	}
+}
+
+// A belt network carries what the buildings feeding it make, not what the ones it feeds make.
+func TestBeltItems(t *testing.T) {
+	belt := func(id, from, to string) Obj {
+		return Obj{ID: id, Name: "Conveyor Belt Mk.1", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: &from, ConnectedTo1: &to}
+	}
+	segs := []Obj{belt("b1", "smelter1", "merger"), belt("b2", "smelter2", "merger"), belt("b3", "merger", "constructor"), belt("b4", "constructor", "")}
+	buildings := []building{{'p', "Smelter", "smelter1", box{}}, {'p', "Smelter", "smelter2", box{}}, {'p', "Constructor", "constructor", box{}}}
+	gives := map[string][]string{"smelter1": {"Iron Ingot"}, "smelter2": {"Copper Ingot", "Iron Ingot"}, "constructor": {"Iron Rod"}}
+	_, _, nets := networks("belt", segs, []Obj{{ID: "merger"}}, buildings, nil, gives)
+	if len(nets) != 2 || !slices.Equal(nets[0].Items, []string{"Iron Ingot", "Copper Ingot"}) || !slices.Equal(nets[1].Items, []string{"Iron Rod"}) {
+		t.Errorf("belt items: %+v", nets)
 	}
 }
 

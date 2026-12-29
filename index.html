@@ -244,6 +244,7 @@
   .icon { width: 24px; height: 24px; object-fit: contain; flex: none; vertical-align: middle; }
   .icon.sm { width: 18px; height: 18px; }
   .with-icon { display: inline-flex; align-items: center; gap: 8px; }
+  .with-icon.cut { display: flex; } .with-icon.cut > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }   /* a long name gives way to what follows it */
   h2.with-icon { display: flex; } h2.with-icon .icon { width: 28px; height: 28px; }
   .sub { font-size: 11px; }
   .u { font-size: 11px; }
@@ -752,7 +753,7 @@ function showPopAt(html, x, y) {
 // ---- cut-off text ------------------------------------------------------------------
 // Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
 // The Production machine rows have their own richer hover popup, so they're skipped.
-const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+const CLIPPABLE = ".clamp, .cut > span, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 document.addEventListener("mousemove", e => {
   if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
   const el = e.target.closest(CLIPPABLE);
