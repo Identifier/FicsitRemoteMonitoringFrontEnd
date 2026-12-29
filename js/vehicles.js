@@ -174,17 +174,18 @@ const Vehicles = (() => {
   const relV = v => stopsAt(v, selSt), relS = r => stopsAt({ id: selId }, r.id);   // rows linked to the selection
   // A vehicle whose route has stations stocked with different fuels may throw a tank of fuel away at every stop: a station
   // with Replace Differing Fuel on (the game's default) deletes the fuel in the vehicle and refills it with its own. FRM
-  // doesn't report that setting, so the swap is possible, not known. null, or the stops that refuel it: [{ s, fuel }]
+  // doesn't report that setting (a station that did, as off, wouldn't count), so the swap is possible, not known.
+  // null, or the stops that refuel it: [{ s, fuel }]
   const SWAP = "Possible fuel swap";
   function fuelSwap(v) {
     if (v.rail || v.air) return null;
-    const at = stationsOf(v).flatMap(({ s, sure }) => (sure ? s.FuelInventory || [] : []).filter(f => f.Amount > 0).map(f => ({ s, fuel: f.Name })));
+    const at = stationsOf(v).flatMap(({ s, sure }) => (sure && s.ForceVehicleFuelType !== false ? s.FuelInventory || [] : []).filter(f => f.Amount > 0).map(f => ({ s, fuel: f.Name })));
     return new Set(at.map(x => x.fuel)).size > 1 ? at : null;
   }
   const swapText = at => at.map(x => `${x.fuel} at ${x.s.Name}`).join(", ");
-  const swapNote = at => `${SWAP}: stations on its route stock different fuels (${swapText(at)}). A station with Replace Differing Fuel on, the game's default, ` +
-    "deletes the fuel in the vehicle and refills it with its own, so a tank of fuel may be lost at every stop. FRM doesn't report that setting, so this can't be confirmed from here.";
-  const warnMark = title => `<span class="warn-text" title="${esc(title)}">⚠</span>`;
+  const SWAP_WHY = "A station with Replace Differing Fuel on, the game's default, deletes the fuel in the vehicle and refills it with its own, " +
+    "so a tank of fuel may be lost at every stop. FRM doesn't report that setting, so this can't be confirmed from here.";
+  const WARN = `<span class="warn-text">⚠</span>`;
 
   // ---- the table ----------------------------------------------------------------------
   // vehicle images from satisfactory.wiki.gg (downloaded to ./img)
@@ -231,7 +232,7 @@ const Vehicles = (() => {
         return clamp(esc(name)) + (sub ? `<span class="sub muted">${esc(sub)}</span>` : ""); },
       filter: { text: v => vehicleName(v) + " " + shortId(v.id), placeholder: "#id or name" } },
     { key: "type", label: "Type", minW: 104, val: v => v.type,
-      cell: v => `<span class="type" title="${v.golden ? "Golden Factory Cart" : esc(v.type)}">${typeImg(v.type, v.golden)}${esc(v.type)}</span>`,
+      cell: v => `<span class="type"${v.golden ? ` data-tip="Golden Factory Cart"` : ""}>${typeImg(v.type, v.golden)}${esc(v.type)}</span>`,
       filter: { noun: "types", value: v => v.type, all: () => Object.keys(TYPES).map((t, ord) => ({ value: t, ord, label: typeImg(t) + t })) } },
     { key: "status", label: "Status", minW: 84, val: v => STATUS_ORDER[v.status],
       cell: v => {
@@ -240,25 +241,28 @@ const Vehicles = (() => {
         return `<span class="pill s-${v.status}">${v.status === "error" ? esc(v.error) : STATUS_LABEL[v.status]}</span>${where}`;
       },
       filter: { noun: "statuses", value: v => v.status, all: () => STATUS.map((s, ord) => ({ value: s, ord, label: `<span style="color:${STATUS_COLOR[s]}">●</span> ${STATUS_LABEL[s]}` })) } },
-    { key: "speed", label: "km/h", title: "Speed (km/h)", num: true, minW: 50, val: v => v.speed ?? -1,
+    { key: "speed", label: "km/h", title: "Speed (km/h)", num: true, minW: 58, val: v => v.speed ?? -1,
       cell: v => v.speed === null ? `<span class="muted">—</span>` : v.speed.toFixed(0),
       filter: { noun: "", value: v => v.speed === null ? "" : v.speed > 1 ? "Moving (>1)" : "Stopped (≤1)" } },
-    { key: "fuel", label: "Fuel", title: "Estimated fuel per minute; hover for details", minW: 104, val: v => fuelDetails(v).rate ?? -1,
+    { key: "auto", label: "Auto", title: "Autopilot", minW: 58, val: v => v.autopilot ? 1 : 0, cell: v => v.autopilot ? "on" : `<span class="muted">off</span>`,
+      filter: { noun: "", value: v => v.autopilot ? "On" : "Off" } },   // (not last: narrower than its filter, it would make the table scroll sideways)
+    { key: "fuel", label: "Fuel", title: "Estimated fuel per minute; hover a cell for the fuel in the vehicle and at its stations", minW: 104, val: v => fuelDetails(v).rate ?? -1,
       cell: v => {
-        const { name, rate, note } = fuelDetails(v), swap = fuelSwap(v);
+        const { name, rate } = fuelDetails(v);
         const text = rate == null ? "—/min" : `~${fuelNumber(rate)}/min`;
-        return `<span title="${esc((name ? name + ": " : "") + note)}" class="${name ? "with-icon" : "muted"}">${swap ? warnMark(swapNote(swap)) : ""}${name ? icon(name, "icon sm") + text : "—"}</span>`;
-      },
+        return `<span class="${name ? "with-icon" : "muted"}">${fuelSwap(v) ? WARN : ""}${name ? icon(name, "icon sm") + text : "—"}</span>`;
+      }, tip: v => fuelPop(v),
       filter: { noun: "fuels", value: v => [fuelDetails(v).name, fuelSwap(v) && SWAP], label: fuelLabel } },
-    { key: "next", label: "Next stop", minW: 74, val: v => v.nextStop,
+    { key: "next", label: "Next stop", minW: 86, val: v => v.nextStop,
       cell: v => v.route === null ? `<span class="muted">n/a</span>` : v.nextStop ? clamp(esc(v.nextStop)) : `<span class="muted">—</span>`,
+      tip: v => { const at = (vStops.get(v.id) || []).filter(x => x.s.Name === v.nextStop); return at.length === 1 && stationPopHtml({ kind: stopsFor(v).kind, s: at[0].s }); },
       filter: { noun: "stations", value: v => v.nextStop } },
     { key: "route", label: "Route", minW: 74, val: v => (v.route || []).map(w => w.name).join(" "),
       cell: v => {
-        if (v.route === null) return `<span class="muted" title="Stock FRM reports every route as the placeholder &quot;PathName&quot;">needs patched FRM</span>`;
+        if (v.route === null) return `<span class="muted">needs patched FRM</span>`;
         if (!v.route.length) return `<span class="muted">no route</span>`;
         return clamp(v.route.map(w => w.next ? `<b>${esc(w.name)}</b>` : esc(w.name)).join(" → "));
-      },
+      }, tip: v => routePop(v),
       filter: { noun: "stations", modes: "Route includes", value: v => (v.route || []).map(w => w.name) } },
     { key: "cargo", label: "Cargo", cls: "cargo", minW: 70, val: v => cargoText(v),
       cell: v => v.items.length ? v.items.map(i => `<span class="with-icon">${icon(i.name, "icon sm")}${esc(cargoItemText(i))}</span>`).join(", ") : `<span class="muted">empty</span>`,
@@ -266,11 +270,6 @@ const Vehicles = (() => {
     { key: "fill", label: "Fill", num: true, fitContent: true, val: v => v.fill,
       cell: v => `<span class="cell-split">${bar(v.fill)}<span>${pct(v.fill * 100)}</span></span>`,
       filter: { noun: "", value: v => v.fill <= 0 ? "Empty" : v.fill >= 0.999 ? "Full" : "Partial" } },
-    { key: "near", label: "Nearest", title: "Nearest station", minW: 74, val: v => nearestStation(v).name,
-      cell: v => { const n = nearestStation(v); return n.name ? clamp(`${esc(n.name)} <span class="muted">${n.dist < 1000 ? n.dist.toFixed(0) + " m" : (n.dist / 1000).toFixed(1) + " km"}</span>`) : `<span class="muted">—</span>`; },
-      filter: { noun: "stations", value: v => nearestStation(v).name } },
-    { key: "auto", label: "Auto", title: "Autopilot", minW: 50, val: v => v.autopilot ? 1 : 0, cell: v => v.autopilot ? "on" : `<span class="muted">off</span>`,
-      filter: { noun: "", value: v => v.autopilot ? "On" : "Off" } },
   ];
 
   // the Stations table: truck stations, train stations and drone ports, one row each
@@ -280,7 +279,12 @@ const Vehicles = (() => {
     for (const i of kind === "train" ? (s.CargoInventory || []).flatMap(p => p.Inventory || []) : kind === "drone" ? [...s.InputInventory || [], ...s.OutputInventory || []] : s.Inventory || [])
       if (i.Amount > 0) sum[i.Name] = (sum[i.Name] || 0) + i.Amount;
     const busy = kind === "train" && (s.CargoInventory || []).map(p => p.LoadingStatus).find(x => x && !/^(Idle|Empty Platform)$/.test(x));
+    // its two settings: "?" where FRM doesn't report one yet, null where there's none. Whether a truck station loads or unloads
+    // (FRM's LoadMode only says Transferring or Idle) and whether it replaces differing fuel (a ForceVehicleFuelType was asked for)
+    const modes = kind === "truck" ? [s.LoadMode] : kind === "train" ? (s.CargoInventory || []).map(p => p.LoadingMode) : [];
     return { id: s.ID, kind, s, type, items: Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([name, amount]) => itemOf(name, amount)),
+      mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || (kind === "truck" ? "?" : null),
+      replace: kind !== "truck" ? null : typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : "?",
       fuel: kind === "train" ? null : (s.FuelInventory || []).filter(f => f.Amount > 0),
       status: Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? s.LoadMode || "Idle" : kind === "drone" ? s.DroneStatus || "No Drone" : busy || "Idle" };
   }));
@@ -292,37 +296,125 @@ const Vehicles = (() => {
       cell: r => clamp(esc(r.s.Name)) + `<span class="sub muted">${esc(shortId(r.id))}</span>`,
       filter: { text: r => r.s.Name + " " + shortId(r.id), placeholder: "#id or name" } },
     { key: "type", label: "Type", minW: 124, val: r => Object.keys(ST_TYPES).indexOf(r.type) + " " + r.s.Name,
-      cell: r => `<i class="sw" style="background:${STATION_COLOR[r.kind]};border-radius:2px"></i> ${ST_TYPES[r.type]}`,
-      filter: { noun: "types", value: r => ST_TYPES[r.type], all: () => Object.entries(ST_TYPES).map(([t, value], ord) => ({ value, ord,
-        label: `<i class="sw" style="background:${STATION_COLOR[t] || STATION_COLOR.truck};border-radius:2px"></i> ${value}` })) } },
-    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform). Truck and train stations are read once a minute", val: r => r.status,
+      cell: r => `<span class="with-icon">${icon(ST_TYPES[r.type], "icon sm")}${clamp(ST_TYPES[r.type])}</span>`,
+      filter: { noun: "types", value: r => ST_TYPES[r.type], all: () => Object.values(ST_TYPES).map((value, ord) => ({ value, ord, label: icon(value, "icon sm") + value })) } },
+    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform)", val: r => r.status,
       cell: r => `<span class="pill s-${ST_BAD.test(r.status) ? "error" : ST_IDLE.test(r.status) ? "stopped" : "docking"}">${esc(r.status)}</span>`,
       filter: { noun: "statuses", value: r => r.status } },
+    { key: "mode", label: "Mode", minW: 62, title: "Whether the station loads vehicles or unloads them (a train station: its freight platforms)", val: r => r.mode || "~", cell: r => setting(r.mode),
+      tip: r => stationPop(r, Pop.row("Load / Unload", setting(r.mode)) + (r.kind === "train" ? (r.s.CargoInventory || []).map((p, i) => Pop.row(`Platform ${i + 1}`, esc(p.LoadingMode || "–"))).join("")
+        : Pop.note(r.mode === "?" ? "FRM doesn't report this setting yet: its LoadMode only says whether the station is transferring or idle." : "A drone port sends and receives."))),
+      filter: { noun: "settings", value: r => SETTING[r.mode] || r.mode } },
     { key: "fuel", label: "Fuel", minW: 150, title: "Fuel stocked for the vehicles that stop here", val: r => r.fuel?.[0]?.Name || "~",
-      cell: r => { const swap = swapsAt(r);
-        return !r.fuel ? `<span class="muted" title="Trains use electricity, not vehicle fuel.">—</span>` : !r.fuel.length ? `<span class="muted">none</span>`
-          : `<span class="with-icon">${swap.length ? warnMark(`${SWAP} for ${swap.map(vehicleName).join(", ")}. ${swapNote(fuelSwap(swap[0]))}`) : ""}${icon(r.fuel[0].Name, "icon sm")}${clamp(esc(r.fuel.map(f => cargoItemText(itemOf(f.Name, f.Amount))).join(", ")))}</span>`; },
+      cell: r => !r.fuel ? NA : !r.fuel.length ? `<span class="muted">none</span>`
+        : `<span class="with-icon">${swapsAt(r).length ? WARN : ""}${icon(r.fuel[0].Name, "icon sm")}${clamp(esc(r.fuel.map(f => cargoItemText(itemOf(f.Name, f.Amount))).join(", ")))}</span>`,
+      tip: r => stationPop(r, r.fuel ? stationFuel(r) + swapRows(r) : Pop.note("Trains use electricity, not vehicle fuel.")),
       filter: { noun: "fuels", value: r => r.fuel && (r.fuel.length ? [...r.fuel.map(f => f.Name), swapsAt(r).length ? SWAP : null] : "None"), label: n => n === "None" ? n : fuelLabel(n) } },
-    { key: "items", label: "Contents", cls: "cargo", minW: 84, title: "What's in the station. A train station: its freight platforms; a drone port: what it has to send and has received",
+    { key: "replace", label: "Replace", minW: 74, title: "Whether a truck station replaces differing fuel (its Replace Differing Fuel setting)", val: r => r.replace || "~", cell: r => setting(r.replace),
+      tip: r => stationPop(r, Pop.row("Replace fuel", setting(r.replace)) + Pop.note(r.replace === null ? "Only truck stations have this setting."
+        : (r.replace === "?" ? "FRM doesn't report this setting yet. " : "") + "A station with Replace Differing Fuel on, the game's default, deletes the fuel in a vehicle that carries another and refills it with its own.")),
+      filter: { noun: "settings", value: r => SETTING[r.replace] || r.replace } },
+    { key: "items", label: "Contents", cls: "cargo", minW: 84, title: "What's in the station (a train station: its freight platforms; a drone port: what it has to send and has received), and how fast that changes",
       val: r => r.items.map(cargoItemText).join(", "),
-      cell: r => r.items.length ? r.items.map(i => `<span class="with-icon">${icon(i.name, "icon sm")}${esc(cargoItemText(i))}</span>`).join(", ") : `<span class="muted">empty</span>`,
+      cell: r => r.items.length ? r.items.map(i => `<span class="with-icon">${icon(i.name, "icon sm")}${esc(cargoItemText(i))}</span>`).join(", ") +
+        `<div class="sub muted">${flowText(r)}</div>` : `<span class="muted">empty</span>`,
+      tip: r => stationPop(r, holds(r, 10) + Pop.note(flowNote(r))),
       filter: { noun: "items", modes: "Holding", value: r => r.items.map(i => i.name), label: n => icon(n, "icon sm") + esc(n) } },
     { key: "veh", label: "Vehicles", minW: 84, title: "Vehicles whose route stops here", val: r => sVehicles.get(r.id)?.length || 0,
-      cell: r => { const vs = sVehicles.get(r.id) || [], n = {}, unsure = vs.some(v => !vStops.get(v.id).find(x => x.s.ID === r.id).sure);
+      cell: r => { const vs = sVehicles.get(r.id) || [], n = {}, unsure = vs.some(v => !sureAt(v, r));
         for (const v of vs) n[v.type] = (n[v.type] || 0) + 1;
-        return vs.length ? `<span title="${esc(vs.map(vehicleName).join(", "))}">${Object.entries(n).map(([t, c]) => `${c} × ${esc(t)}`).join("<br>")}</span>` +
-          (unsure ? ` <span class="muted" title="Another station has the same name, and FRM doesn't say which one a route stops at">?</span>` : "") : `<span class="muted">none</span>`; },
+        return vs.length ? Object.entries(n).map(([t, c]) => `${c} × ${esc(t)}`).join("<br>") + (unsure ? ` ${UNKNOWN}` : "") : `<span class="muted">none</span>`; },
+      tip: r => { const vs = sVehicles.get(r.id) || [], unsure = vs.some(v => !sureAt(v, r));
+        return vs.length && stationPop(r, vs.map(v => Pop.row(`${fuelSwap(v)?.some(x => x.s.ID === r.id) ? WARN + " " : ""}${esc(vehicleName(v))}${sureAt(v, r) ? "" : " " + UNKNOWN}`,
+          Pop.pill(STATUS_LABEL[v.status], VEH_STATUS_COLOR[v.status]))).join("") + (unsure ? Pop.note("? Another station has the same name, and FRM doesn't say which one the route stops at.") : "")); },
       filter: { noun: "types", value: r => sVehicles.has(r.id) ? [...new Set(sVehicles.get(r.id).map(v => v.type))] : "None", label: n => n === "None" ? n : typeImg(n) + n } },
   ];
+  const sureAt = (v, r) => vStops.get(v.id).find(x => x.s.ID === r.id).sure;
 
-  let table, stTable, shownSt = null;   // shownSt: the IDs of the stations the Stations table's filters leave (the map shows those)
+  // How fast a station's contents rise or fall. FRM doesn't say, so it's measured from the amounts the station polls bring
+  // anyway: one reading every 15 s, kept for 10 min, and the change from the oldest to the newest once they're a minute apart
+  const flow = new Map();   // station ID -> [{ t, n: { item: amount } }]
+  function sampleFlow(rows) {
+    const t = Date.now();
+    for (const r of rows) {
+      const h = flow.get(r.id) || flow.set(r.id, []).get(r.id);
+      if (h.length && t - h.at(-1).t < 15000) continue;
+      h.push({ t, n: Object.fromEntries(r.items.map(i => [i.name, i.amount])) });
+      while (t - h[0].t > 600000) h.shift();
+    }
+  }
+  function flowOf(r, i) {   // an item's change per minute at a station: "+12/min", "steady", or "" while it's too soon to say
+    const h = flow.get(r.id), min = h ? (h.at(-1).t - h[0].t) / 60000 : 0;
+    if (min < 1) return "";
+    const n = ((h.at(-1).n[i.name] || 0) - (h[0].n[i.name] || 0)) / min;
+    return Math.abs(n) < 0.05 ? "steady" : `${n > 0 ? "+" : "−"}${fmtRate(Math.abs(n))}${i.unit ? " " + i.unit : ""}/min`;
+  }
+  const flowText = r => { const all = r.items.map(i => [i, flowOf(r, i)]), moving = all.filter(x => x[1] !== "steady");
+    return !all[0][1] ? "measuring…" : !moving.length ? "steady" : moving.map(([i, f]) => (all.length > 1 ? esc(i.name) + " " : "") + f).join(", "); };
+  const flowNote = r => { const h = flow.get(r.id), min = h ? (h.at(-1).t - h[0].t) / 60000 : 0;
+    return min < 1 ? "How fast the contents change shows after a minute on this tab." : `Change per minute, measured over the last ${fmtNum(min)} min on this tab.`; };
+
+  // ---- popup cards for the tables' cells ----------------------------------------------
+  const NA = `<span class="muted">—</span>`, UNKNOWN = `<span class="muted">?</span>`, SETTING = { "?": "Not reported", null: "No such setting" };
+  const setting = x => x == null ? NA : x === "?" ? UNKNOWN : esc(x);
+  const rowOf = s => stTable.rows?.find(r => r.id === s.ID);
+  const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: STATION_COLOR[r.kind] }) + body;
+  // what a station holds, with how fast each item changes
+  const holds = (r, max) => !r.items.length ? Pop.note("empty") : r.items.slice(0, max).map(i => { const f = flowOf(r, i);
+    return Pop.item(i.name, `${fmtNum(i.amount)}${i.unit ? Pop.unit(i.unit) : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
+  const stationFuel = r => !r.fuel ? "" : Pop.row("Fuel", r.fuel.length ? r.fuel.map(f => `<span>${icon(f.Name, "icon sm")}${esc(cargoItemText(itemOf(f.Name, f.Amount)))}</span>`).join(" ") : `<span class="muted">none</span>`) +
+    (r.kind === "truck" ? Pop.row("Replace fuel", setting(r.replace)) : "");
+  const swapRows = r => { const vs = swapsAt(r);
+    return vs.length ? Pop.note(`⚠ ${SWAP} for ${esc(vs.map(vehicleName).join(", "))}: other stations on ${vs.length === 1 ? "its route stock" : "their routes stock"} another fuel.`, "warn-text") + Pop.note(SWAP_WHY) : ""; };
+  // which of its route's stops a station is: all of that name, "or" when several stations share it
+  function stopTag(v, s, at) {
+    const is = v.route.flatMap((w, i) => w.name === s.Name ? [i] : []), shared = at.filter(x => x.s.Name === s.Name).length > 1;
+    return v.type === "Drone" ? (is[0] === 0 ? "Home" : "Paired") : `Stop ${is.map(i => i + 1).join(shared ? " or " : " & ")}/${v.route.length}`;
+  }
+  // a vehicle's stations, one section each: its settings and fuel and, in full, what it holds
+  function stopsPop(v, full) {
+    const at = vStops.get(v.id) || [], max = full ? 5 : 8;
+    const html = at.slice(0, max).map(({ s, sure }) => { const r = rowOf(s);
+      return !r ? "" : Pop.sec(`${stopTag(v, s, at)} · ${s.Name} ${shortId(s.ID)}${sure ? "" : " ?"}${s.Name === v.nextStop ? " → next" : ""}`) +
+        (r.kind === "drone" ? "" : Pop.row("Load / Unload", setting(r.mode))) + stationFuel(r) + (!full ? "" : r.items.length ? holds(r, 3) : Pop.row("Contents", `<span class="muted">empty</span>`)); }).join("") +
+      (at.length > max ? Pop.note(`+${at.length - max} more`) : "");
+    return html + (html.includes(UNKNOWN) || at.some(x => !x.sure) ? Pop.note("? FRM doesn't report this" + (at.some(x => !x.sure) ? ", or which of the stations of that name it is" : " setting yet") + ".") : "");
+  }
+  function fuelPop(v) {
+    const { name, rate, note } = fuelDetails(v), swap = fuelSwap(v);
+    return Pop.head(vehicleName(v), { id: shortId(v.id), sub: "fuel", status: swap && SWAP, color: "var(--warn)" }) +
+      (swap ? Pop.note("⚠ Stations on its route stock different fuels.", "warn-text") + Pop.note(SWAP_WHY) : "") +
+      Pop.sec(v.air ? "At its home port" : "In the vehicle") + (v.fuel ? Pop.items(v.fuel, { empty: v.hasFuel === false ? "out of fuel" : "none" }) : name ? Pop.item(name, "") : "") +
+      (rate == null ? "" : Pop.row("Burning", `~${fuelNumber(rate)}${Pop.unit("/min")}`)) + Pop.note(esc(note)) + (v.rail || v.type === "Factory Cart" ? "" : stopsPop(v));
+  }
+  const routePop = v => v.route === null ? Pop.note(`Stock FRM reports every route as the placeholder "PathName".`) : v.route.length &&
+    Pop.head(vehicleName(v), { id: shortId(v.id), sub: `route · ${v.route.length} stop${v.route.length === 1 ? "" : "s"}`, status: STATUS_LABEL[v.status], color: VEH_STATUS_COLOR[v.status] }) + stopsPop(v, true);
+  // Hover text in the tables and the header is a popup card like the maps', not the browser's slow plain tooltip: a column's
+  // tip(row) builds its cells' card, and any title="…" becomes a card of its text
+  function cards(el) {
+    const strip = () => el.querySelectorAll("[title]").forEach(x => { x.dataset.tip = x.title; x.removeAttribute("title"); });
+    let on = false;
+    el.addEventListener("mousemove", e => {
+      strip();
+      const td = !e.buttons && e.target.closest("tbody td"), row = td && td.parentElement.row, own = !e.buttons && e.target.closest("[data-tip]");
+      const text = own && !own.textContent.startsWith(own.dataset.tip) && own.dataset.tip;   // (not a heading's own words again)
+      const html = (row && (td.closest("#vTable") ? table : stTable).cols[td.cellIndex].tip?.(row)) || (text && `<div class="row"><span>${esc(text)}</span></div>`);
+      if (html) { e.stopPropagation(); cargoPop.dataset.clip = ""; showPopAt(html, e.clientX, e.clientY); }   // (and not the cut-off text's popup)
+      else if (on) hideCargoPop();
+      on = !!html;
+    });
+    onLeave(el, () => { if (on) hideCargoPop(); on = false; });
+    return strip;
+  }
+
+  let table, stTable, untitle, shownSt = null;   // shownSt: the IDs of the stations the Stations table's filters leave (the map shows those)
   const visible = () => table.filtered;
   function renderTable() {
     // (not until every kind of station has arrived: the table sizes its columns from the first rows it's given)
     const rows = Object.values(stationStatus).includes("loading") ? [] : stationRows(), count = (t, all) => t.filtered.length < all.length ? `${t.filtered.length} of ${all.length}` : `${all.length}`;
     if (selSt && !rows.some(r => r.id === selSt)) selSt = null;   // gone
-    link();
-    table.render(vehicles); stTable.render(rows);
+    link(); sampleFlow(rows);
+    table.render(vehicles); stTable.render(rows); untitle();
     shownSt = new Set(stTable.filtered.map(r => r.id));
     $("vCount").textContent = count(table, vehicles) + (selSt ? ` · ${visible().filter(relV).length} stop there` : "");   // (at the selected station)
     $("sCount").textContent = count(stTable, rows) + (selId ? ` · ${stTable.filtered.filter(relS).length} on its route` : "");
@@ -330,8 +422,8 @@ const Vehicles = (() => {
   }
   function initTable() {
     // in both tables the rows linked to the selection (the vehicles that stop at the selected station, the selected vehicle's
-    // stations) are marked and listed first, keeping the column sort among them
-    const opts = (isSel, rel, attr) => ({ sortKey: "type", isSel, pin: r => rel(r) ? 0 : 1, onFilter: () => { renderTable(); vmap.draw(); },
+    // stations) are marked, where they are
+    const opts = (isSel, rel, attr) => ({ sortKey: "type", isSel, onFilter: () => { renderTable(); vmap.draw(); },
       rowAttrs: r => `data-${attr}="${esc(r.id)}" class="${isSel(r) ? "sel" : ""}${rel(r) ? " rel" : ""}"` });
     table = new DataTable($("vTable"), COLS, { ...opts(v => v.id === selId, relV, "id"), storeKey: "vt.sort", empty: "No vehicles to show." });
     stTable = new DataTable($("sTable"), ST_COLS, { ...opts(r => r.id === selSt, relS, "st"), storeKey: "vt.st", empty: "No stations to show." });
@@ -343,6 +435,7 @@ const Vehicles = (() => {
       onLeave(t.el, () => setHover(null));
       onPick(t.el, ROWS, ({ dataset: d }) => d.st ? pick(d.st, false, true) : pick(d.id));
     }
+    untitle = cards(root.querySelector(".pcol")); cards($("statsVeh"));
     onPick($("statsVeh"), "[data-swaps]", () => { table.setFilter("fuel", table.f.fuel?.includes(SWAP) ? [] : [SWAP]); table.el.scrollTop = 0; });
   }
   // select a vehicle, or a station (null: nothing): its row and marker stand out. A vehicle: what's off its route fades
@@ -350,8 +443,6 @@ const Vehicles = (() => {
     if (vmap.following?.id === selId) vmap.stopFollow();   // the map was following the one that's no longer selected
     selId = id; selSt = st;
     renderTable(); vmap.draw();
-    const other = st ? table : stTable;   // what's linked to it is listed first in the other table
-    if ((id || st) && other.filtered.some(st ? relV : relS)) other.el.scrollTop = 0;
   }
   // a row or marker was clicked. A double click puts it in the middle of the map (a vehicle is followed), a triple click zooms in on it too
   function pick(id, fromMap = false, station = false) {
@@ -375,7 +466,7 @@ const Vehicles = (() => {
       `<span class="stat" style="color:var(--info)"><b>${counts.docking}</b>docking</span>` +
       `<span class="stat muted"><b>${counts.stopped}</b>stopped</span>` +
       (counts.error ? `<span class="stat" style="color:var(--bad)"><b>${counts.error}</b>${counts.error === 1 ? "error" : "errors"}</span>` : "") +
-      (swaps ? `<span class="stat fuse-cycle" style="color:var(--warn)" data-swaps role="button" title="Vehicles whose route has stations stocked with different fuels: click to list them"><b>⚠ ${swaps}</b>possible fuel ${swaps === 1 ? "swap" : "swaps"}</span>` : "") +
+      (swaps ? `<span class="stat fuse-cycle" style="color:var(--warn)" data-swaps role="button" data-tip="Vehicles whose route has stations stocked with different fuels: click to list them"><b>⚠ ${swaps}</b>possible fuel ${swaps === 1 ? "swap" : "swaps"}</span>` : "") +
       `<span class="stat"><b>${vehicles.filter(v => v.items.length).length}</b>loaded</span>` +
       `<span class="stat"><b>${truckStations.length + trainStations.length + dronePorts.length}</b>stations</span>`;
   }
@@ -712,7 +803,7 @@ const Vehicles = (() => {
   function drawStopHighlight(st, color, tag, isNext, strong) {
     const p = toScreen(worldToImg(st.location.x, st.location.y));
     if (vmap.pointsAt(st.location)) vmap.ring(p, 13);
-    if (tag) vmap.ring(p, 13, null, strong, "var(--s1)");
+    if (tag != null) vmap.ring(p, 13, null, strong, "var(--s1)");
     ctx.fillStyle = color; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.rect(p.x - 6, p.y - 6, 12, 12); ctx.fill(); ctx.stroke();
     const text = st.Name + (tag ? ` · ${tag}${isNext ? " → next" : ""}` : "");
@@ -725,9 +816,9 @@ const Vehicles = (() => {
   }
 
   // station list + color for a vehicle's kind of stops
-  const stopsFor = v => v.rail ? { list: trainStations, color: STATION_COLOR.train }
-                      : v.air ? { list: dronePorts, color: STATION_COLOR.drone }
-                      : { list: truckStations, color: STATION_COLOR.truck };
+  const stopsFor = v => v.rail ? { kind: "train", list: trainStations, color: STATION_COLOR.train }
+                      : v.air ? { kind: "drone", list: dronePorts, color: STATION_COLOR.drone }
+                      : { kind: "truck", list: truckStations, color: STATION_COLOR.truck };
 
   // Roads, cart paths, train tracks, drone routes and stations, on any map (Vehicles and Overview).
   // on(key) says which layers are shown. focus (Vehicles only): own(s) = a station left out because it's drawn
@@ -780,11 +871,13 @@ const Vehicles = (() => {
     // is drawn solid too. Only the selected one makes what's off its route fade
     const focusV = vehicles.find(v => v.id === (hoverId || selId)), selV = vehicles.find(v => v.id === selId);
     const stopsOf = v => v?.route?.length ? new Set(v.route.map(w => w.name)) : null;
-    const focusStops = stopsOf(focusV), selStops = stopsOf(selV), focusDrone = focusV?.type === "Drone";
+    const focusStops = stopsOf(focusV), selStops = stopsOf(selV);
     const isStop = (v, stops) => stops && (s => stopsAt(v, s.ID)), onRoute = isStop(selV, selStops);
     const isLink = (v, stops) => v?.type === "Drone" && stops?.size === 2 ? l => l.names.every(n => stops.has(n)) : null, ownLink = isLink(selV, selStops);
     const ownStop = isStop(focusV, focusStops);   // left out of the network: drawn highlighted below, or hidden by the Stations table's filters
-    drawNetwork(vmap, k => layers[k], { own: s => ownStop?.(s) || s.ID === hoverSt || s.ID === selSt || (shownSt && !shownSt.has(s.ID)), link: isLink(focusV, focusStops),
+    // the stations that share a vehicle with the hovered or the selected station (-> whether that's the selected one)
+    const linked = new Map([hoverSt, selSt].flatMap(st => (sVehicles.get(st) || []).flatMap(v => vStops.get(v.id).map(x => [x.s, st === selSt]))));
+    drawNetwork(vmap, k => layers[k], { own: s => ownStop?.(s) || linked.has(s) || s.ID === hoverSt || s.ID === selSt || (shownSt && !shownSt.has(s.ID)), link: isLink(focusV, focusStops),
       fade: onRoute && (s => !onRoute(s)), fadeLink: ownLink && (l => !ownLink(l)), rail: selV?.rail ? selV.net ??= railNet?.at(selV.loc) : null });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
@@ -795,16 +888,13 @@ const Vehicles = (() => {
         ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(vp.x, vp.y); ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.setLineDash([]);
       }
-      const n = focusV.route.length;
-      for (const { s } of at) {   // which of the route's stops it is: all of that name, "or" when several stations share it
-        const is = focusV.route.flatMap((w, i) => w.name === s.Name ? [i] : []), shared = at.filter(x => x.s.Name === s.Name).length > 1;
-        const tag = focusDrone ? (is[0] === 0 ? "Home" : "Paired") : `Stop ${is.map(i => i + 1).join(shared ? " or " : " & ")}/${n}`;
-        drawStopHighlight(s, color, tag, s.Name === focusV.nextStop, focusV.id === selId);
-      }
+      for (const { s } of at) drawStopHighlight(s, color, stopTag(focusV, s, at), s.Name === focusV.nextStop, focusV.id === selId);
     }
-    // the hovered and the selected station: drawn like a stop (whatever layers are on) and ringed like anything else on a map
+    // the hovered and the selected station: drawn like a stop (whatever layers are on) and ringed like anything else on a map.
+    // The other stations its vehicles stop at are drawn big too, ringed like the vehicles
+    for (const [s, strong] of linked) if (s.ID !== hoverSt && s.ID !== selSt && !ownStop?.(s)) drawStopHighlight(s, STATION_COLOR[rowOf(s)?.kind], "", false, strong);
     for (const id of new Set([hoverSt, selSt])) {
-      const r = id && stTable.rows.find(x => x.id === id); if (!r) continue;
+      const r = id && rowOf({ ID: id }); if (!r) continue;
       if (!ownStop?.(r.s)) drawStopHighlight(r.s, STATION_COLOR[r.kind]);
       vmap.ring(toScreen(worldToImg(r.s.location.x, r.s.location.y)), 13, id, id === selSt, null, r.s.Name);
     }
@@ -814,10 +904,10 @@ const Vehicles = (() => {
     for (const v of vs) {
       if (!vmap.lgWants("vehicles", v.status)) continue;
       const m = motion.get(v.id); if (!m) continue;
-      const c = interp(m, now), p = toScreen(c), isF = rank(v) > 0;
+      const c = interp(m, now), p = toScreen(c), isF = rank(v) > 0, stops = stopsAt(v, selSt) || stopsAt(v, hoverSt);
       if (isF || vmap.following?.id === v.id) vmap.ring(p, 15, v.id, v.id === selId, null, vehicleName(v));   // only hovered: faint; selected: strong; followed: dashed
-      else if (stopsAt(v, selSt) || stopsAt(v, hoverSt)) vmap.ring(p, 15, null, stopsAt(v, selSt), "var(--s1)");   // it stops at the selected (or, faint, the hovered) station
-      drawMarker(v, p, c.rot, isF);
+      else if (stops) vmap.ring(p, 15, null, stopsAt(v, selSt), "var(--s1)");   // it stops at the selected (or, faint, the hovered) station: as big as those
+      drawMarker(v, p, c.rot, isF || stops);
       if (isF) {
         const cg = cargoText(v);
         const label = `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.speed ? ` ${v.speed.toFixed(0)} km/h` : ""}${v.nextStop ? " → " + v.nextStop : ""}${cg ? " · " + cg : ""}`;
