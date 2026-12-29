@@ -59,6 +59,17 @@ function makeNetTab(kind) {
       (cap > slow ? Pop.row("Slowest bottleneck", speed(cap)) : "") +   // the slowest one may be fine: a manifold's belts into its machines
       Pop.row(`Slowest ${noun} on the network`, speed(slow)) + Pop.row(`Fastest ${noun} on the network`, speed(Math.max(...t))) +
       sidePop(n, "prod", true) + sidePop(n, "cons", true); };
+  // pipes: the pumps on each network (valves aside), worked out again when /logistics updates
+  let pumpSrc = null, pumpsOf = new Map();
+  const netPumps = n => {
+    if (pumpSrc !== Logistics.headlift) {
+      pumpSrc = Logistics.headlift; pumpsOf = new Map();
+      for (const p of pumpSrc?.pumps || []) if (!p.valve && p.n) (pumpsOf.get(p.n) || pumpsOf.set(p.n, []).get(p.n)).push(p);
+    }
+    return pumpsOf.get(n.id) || [];
+  };
+  const pumpName = p => esc(p.name.replace("Pipeline Pump ", "Pump ")), PUMP_HINT = "head lift now / design · flow";
+  const pumpVal = p => `<b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span>`;
   // pipes: head lift per network (server.py): its worst pipe run or pump
   const HL_VALUES = ["Too high", "Near limit", "OK"], HL_PROBLEMS = ["Too high", "Near limit"];
   const hlOf = n => HL_TEXT[n.hl] || "OK";
@@ -157,11 +168,11 @@ function makeNetTab(kind) {
     setRows($(id("Side")), pumps.length ? pumps.map(p => { const f = p.max ? Math.min(1, (p.hl || 0) / p.max) : 0;
       const col = !p.on ? "var(--bad)" : PIPE_COLOR[1];   // past its design isn't a warning: a full, backed-up line reads its max too
       return { key: p.id, html: `<div class="hb click${isSel("pump", p.id) ? " on" : ""}" data-pump="${esc(p.id)}" title="${esc(p.name)} · ${p.on ? `pushing ${fmtNum(p.hl, 1)} m of ${fmtNum(p.design)} m design (flow stops at ${fmtNum(p.max)} m)` : "no power"} · click to select, double-click to go to it, triple-click to zoom">
-        <div class="hb-label"><span class="with-icon">${icon(p.fluid || p.name, "icon sm")}${esc(p.name.replace("Pipeline Pump ", "Pump "))}</span></div>
+        <div class="hb-label"><span class="with-icon">${icon(p.fluid || p.name, "icon sm")}${pumpName(p)}</span></div>
         <div class="hb-track"><i style="width:${f * 100}%;background:${col}"></i></div>
-        <div class="hb-val"><b>${p.on ? fmtNum(p.hl, 1) : "off"}</b> <span class="muted">/ ${fmtNum(p.design)} m · ${fmtRate(p.flow || 0)} m³/min</span></div></div>` }; })
+        <div class="hb-val">${pumpVal(p)}</div></div>` }; })
       : [{ key: "none", html: `<div class="muted">${Logistics.headlift ? (picked ? "No pumps on this network." : "No pumps.") : "Pumps need the newer FRM build."}</div>` }]);
-    $(id("SideHint")).textContent = pumps.length ? "head lift now / design · flow" : "";
+    $(id("SideHint")).textContent = pumps.length ? PUMP_HINT : "";
   }
 
   function render() {
@@ -227,7 +238,13 @@ function makeNetTab(kind) {
       { key: "open", label: "Open ends", num: true, minW: 92,
         filter: { value: r => r.open ? "Has open ends" : "None", noun: "", get: () => ui.open, set: v => { ui.open = v; saveUi(); },
                   all: () => [{ value: "Has open ends" }, { value: "None" }] }, title: "Ends not connected to anything", val: r => r.open, cell: r => r.open ? `<span class="warn-text">${r.open}</span>` : `<span class="muted">0</span>` },
-      ...(BELT ? [] : [{ key: "hl", label: "Head lift", minW: 84, title: "Can the pumps, extractors, machines and buffers push the fluid up to every pipe? (hover the map's ⚠ for details)",
+      ...(BELT ? [] : [{ key: "pumps", label: "Pumps", num: true, minW: 70, title: "Pipeline pumps on this network (valves aside)", val: r => netPumps(r).length,
+        filter: { value: r => netPumps(r).length ? "Has pumps" : "None", noun: "", all: () => [{ value: "Has pumps" }, { value: "None" }], ord: true },
+        cell: r => { const p = netPumps(r), off = p.filter(x => !x.on).length;
+          return !Logistics.headlift ? `<span class="muted">?</span>` : p.length ? `${off ? `<small class="bad-text">${off} off</small> ` : ""}${p.length}` : `<span class="muted">0</span>`; },
+        tip: r => { const p = netPumps(r);
+          return p.length && Pop.head("Pumps", { sub: PUMP_HINT }) + p.slice(0, 8).map(x => Pop.row(pumpName(x), pumpVal(x))).join("") + (p.length > 8 ? Pop.note(`+${p.length - 8} more`) : ""); } },
+      { key: "hl", label: "Head lift", minW: 84, title: "Can the pumps, extractors, machines and buffers push the fluid up to every pipe? (hover the map's ⚠ for details)",
         val: r => ({ bad: 2, warn: 1 }[r.hl] || 0),
         filter: { value: hlOf, noun: "", get: () => ui.hl, set: v => { ui.hl = v; saveUi(); },
                   all: () => HL_VALUES.map(v => ({ value: v, label: `<i class="sw" style="background:${{ "Too high": "var(--bad)", "Near limit": "var(--warn)", OK: "var(--ok)" }[v]}"></i> ${v}` })), ord: true },
