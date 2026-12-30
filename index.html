@@ -261,6 +261,9 @@
   table.dt tr.filter-row th { position: sticky; top: var(--head1); z-index: 2; cursor: default; text-transform: none; letter-spacing: 0; }
   table.dt .f-multi .sw, table.dt td .sw, .popover .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
+  /* Safari gives any text cut with "…" a tooltip of its own, on top of the card that says it in full. Not when a block comes after the text */
+  table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
+  .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
   /* rows related to the clicked item: blue edge = makes it, orange = uses it */
   table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rel: linked to the selected row */
@@ -764,12 +767,11 @@ function showPopAt(html, x, y) {
 const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 let popAt = null;   // where the mouse last moved
 function hoverPop(e, show = true) {
-  if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
-  for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins the card
+  for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins a card (the richer ones neither)
     if (!t.textContent.trim()) t.ariaLabel ||= t.title;   // (a button that's only an icon keeps its name)
     t.dataset.tip = t.title; t.removeAttribute("title");
   }
-  if (!show) return;
+  if (!show || e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
   const el = e.target.closest(CLIPPABLE), own = e.target.closest("[data-tip]"), tip = own?.dataset.tip, label = tip && own.querySelector(".t-label");
   const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
   const html = !e.buttons && (   // (not while something is dragged)

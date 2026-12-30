@@ -297,6 +297,9 @@ const Vehicles = (() => {
   // aren't fetched on every tab).
   const PORT_NEWS = ["Not Enough Fuel", "Cannot Unload", "Unloading", "Loading", "Docking", "Taking Off", "En Route"];   // biggest first
   const paired = s => s.PairedStation && s.PairedStation !== "None";
+  // Why a station has no power, or "". Besides what any building can say (not wired up, fuse blown): it draws nothing at all.
+  // A station with power always draws a little, and one fed by a track that's been cut keeps its circuit, so only that tells
+  const stationOff = s => Pop.powerWhy(s.PowerInfo, s.PowerInfo?.MaxPowerConsumed > 0 && s.PowerInfo.PowerConsumed === 0);
   const lonePort = s => !paired(s) && ((s.DroneStatus || "No Drone") !== "No Drone" || !dronePorts.some(p => fixName(p.PairedStation) === s.Name));
   function portState(s) {
     const says = s.DroneStatus || "No Drone", news = t => PORT_NEWS.indexOf(t) + 1 || 99, at = v => atStation(v, s) && nearestStation(v).s === s;
@@ -305,31 +308,45 @@ const Vehicles = (() => {
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const guest = here[0] && news(here[0].error) < news(raw) ? here[0].error : "";
     const mine = ["Idle", "No Drone", "Not Enough Fuel", STATUS_LABEL.full].includes(raw) ? raw : "Home Drone " + raw, st = t => DRONE_STATUS[t] || (t === STATUS_LABEL.full ? "full" : "stopped");
-    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : DRONE_STATUS[guest || raw] !== "error" && lonePort(s) ? "Not Paired" : guest ? "Visitor " + guest : mine;
+    const text = stationOff(s) ? "No power" : DRONE_STATUS[guest || raw] !== "error" && lonePort(s) ? "Not Paired" : guest ? "Visitor " + guest : mine;
     const waiting = seen.filter(v => v.hovering && v.home !== s.Name && hoverPort(v) === s);   // above it, for their turn
     // port: its own status, whatever a visitor is doing and whether or not it's powered and paired
     return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : st(guest || raw), port: { text: mine, st: st(raw) }, here, waiting, own };
   }
-  // its cards give the port's own status where the pill is a visitor's, No power or Not Paired, name the visiting drones (but the one
+  // its cards give the port's own status where the pill is a visitor's or Not Paired (not when there's no power: it does nothing then), name the visiting drones (but the one
   // its red line names) with their pills, and give its own drone's pill and where it is
   function portDrones(s, { text, port, here, waiting, own }) {
     const spot = v => { if (v.hovering) return hoverPort(v); const p = nearestStation(v).s; return p && atStation(v, p) ? p : null; };
     const pill = v => Pop.pill(v.status === "error" ? v.error : statusLabel(v), VEH_STATUS_COLOR[v.status]);   // the drone's own, as in the Vehicles table
     const where = v => { const p = spot(v); return p ? p === s ? "here" : (v.hovering ? "above " : "at ") + esc(p.Name) : v.dest ? (v.hovering ? "on the way to " : "to ") + esc(v.dest) : ""; };
-    return (port.text !== text ? Pop.row("Port status", Pop.pill(port.text, VEH_STATUS_COLOR[port.st])) : "") +
-      here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
+    return (port.text !== text && text !== "No power" ? Pop.row("Port status", Pop.pill(port.text, VEH_STATUS_COLOR[port.st])) : "") +
+      here.filter(v => v.error !== "Cannot Unload" || stationOff(s)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
       (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
   // what a truck station is doing, Transferring or Idle: FRM's LoadMode says that for now, IsTransferring once it's there (see stationRows)
   const truckBusy = s => (s.IsTransferring ?? s.LoadMode === "Transferring") ? "Transferring" : "Idle";
+  // What a station is doing and how that's coloured: { status, st, port }. One answer for the Stations table's pill, the cards
+  // and its square on the maps (red while st is "error"), worked out once per station as polled: the maps ask on every frame
+  let stStates = new WeakMap();
+  function stationState(kind, s) {
+    let state = stStates.get(s);
+    if (!state) {
+      const busy = kind === "train" && (s.CargoInventory || []).map(p => p.LoadingStatus).find(x => x && !/^(Idle|Empty Platform)$/.test(x));
+      const port = kind === "drone" && portState(s), status = stationOff(s) ? "No power" : kind === "truck" ? truckBusy(s) : port ? port.text : busy || "Idle";
+      stStates.set(s, state = { status, st: status === "No power" ? "error" : port ? port.st : status === "Idle" ? "stopped" : "docking", port });
+    }
+    return state;
+  }
+  // a station's layer on a map: its type's, or Problem while its pill is red (and that layer's switched on, whatever the legend's pass shows)
+  const lit = (mv, k) => mv.layers.find(l => l.key === k)?.on;
+  const stationKey = (mv, kind, s) => lit(mv, "stationBad") && stationState(kind, s).st === "error" ? "stationBad" : STATION_LAYER[kind];
+  const stationColor = (kind, s, mv = vmap) => kind && stationKey(mv, kind, s) === "stationBad" ? VEH_COLOR.error : STATION_COLOR[kind];
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
     const type = kind === "truck" && /Fluid/i.test(s.ClassName) ? "fluid" : kind, sum = {};
     for (const i of kind === "train" ? (s.CargoInventory || []).flatMap(p => p.Inventory || []) : kind === "drone" ? [...s.InputInventory || [], ...s.OutputInventory || []] : s.Inventory || [])
       if (i.Amount > 0) sum[i.Name] = (sum[i.Name] || 0) + i.Amount;
-    const busy = kind === "train" && (s.CargoInventory || []).map(p => p.LoadingStatus).find(x => x && !/^(Idle|Empty Platform)$/.test(x));
-    const port = kind === "drone" && portState(s), status = Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? truckBusy(s) : port ? port.text : busy || "Idle";
     // Its two settings, null where there's none or FRM doesn't report it yet. Both show up by themselves once FRM does:
     //  - mode, whether it loads or unloads. A truck station's LoadMode only says Transferring or Idle for now:
     //    https://github.com/porisius/FicsitRemoteMonitoring/issues/344 asks for LoadMode to say Loading or Unloading and for a
@@ -341,7 +358,7 @@ const Vehicles = (() => {
       mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || null,
       replace: kind === "truck" && typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : null,
       fuel: kind === "train" ? null : (s.FuelInventory || []).filter(f => f.Amount > 0),
-      status, st: status === "No power" ? "error" : port ? port.st : status === "Idle" ? "stopped" : "docking", port };
+      ...stationState(kind, s) };
   }));
   // the vehicles on a station's route that may swap fuel there (see fuelSwap)
   const swapsAt = r => (sVehicles.get(r.id) || []).filter(v => fuelSwap(v)?.some(x => x.s.ID === r.id));
@@ -449,6 +466,7 @@ const Vehicles = (() => {
   let table, stTable, shownSt = null;   // shownSt: the IDs of the stations the Stations table's filters leave (the map shows those)
   const visible = () => table.filtered;
   function renderTable() {
+    stStates = new WeakMap();   // (a drone port's depends on the drones too)
     // (not until every kind of station has arrived: the table sizes its columns from the first rows it's given)
     const rows = Object.values(stationStatus).includes("loading") ? [] : stationRows(), count = (t, all) => t.filtered.length < all.length ? `${t.filtered.length} of ${all.length}` : `${all.length}`;
     if (selSt && !rows.some(r => r.id === selSt)) selSt = null;   // gone
@@ -621,7 +639,7 @@ const Vehicles = (() => {
   const vehicleProblem = v => { const d = document.createElement("div"); d.innerHTML = vehicleWhy(v); return d.textContent || v.error || ""; };
   // one line under a station's title when something's wrong
   function stationWhy(kind, s) {
-    const pw = Pop.powerWhy(s.PowerInfo);
+    const pw = stationOff(s);
     if (pw) return pw;
     const stuck = kind === "drone" && portState(s).here.find(v => v.error === "Cannot Unload");
     if (stuck) return Pop.why("bad", `${esc(vehicleName(stuck))} can't unload: this port is full`);
@@ -673,6 +691,9 @@ const Vehicles = (() => {
     { key: "truckStations", group: "Stations", label: "Truck stations", swatch: "background:#f4f4f4;width:9px;height:9px;border-radius:2px", count: () => truckStations.length },
     { key: "trainStations", group: "Stations", label: "Train stations", swatch: "background:#c39cf7;width:9px;height:9px;border-radius:2px", count: () => trainStations.length },
     { key: "dronePorts", group: "Stations", label: "Drone ports", swatch: "background:#f9a8d4;width:9px;height:9px;border-radius:2px", count: () => dronePorts.length },
+    // (always: on to start with on every map, like the bottlenecks. It only colours the stations of the types that show)
+    { key: "stationBad", group: "Stations", label: "Problem", swatch: `background:${VEH_COLOR.error};width:9px;height:9px;border-radius:2px`, always: true,
+      count: mv => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].reduce((n, [kind, list]) => n + (lit(mv, STATION_LAYER[kind]) ? list.filter(s => stationState(kind, s).st === "error").length : 0), 0) },
   ];
   let vmap, canvas, ctx, view;
   function initMap() {
@@ -702,7 +723,7 @@ const Vehicles = (() => {
     });
     // what's under the cursor, for the legend (vehicles and stations are drawn by this tab, not as map points)
     vmap.opts.legendAt = (mx, my) => { const hit = spotAt(mx, my);
-      return hit?.v ? { set: "vehicles", st: hit.v.status } : hit ? { key: { truck: "truckStations", train: "trainStations", drone: "dronePorts" }[hit.kind] } : null; };
+      return hit?.v ? { set: "vehicles", st: hit.v.status } : hit ? { key: hit.key } : null; };
     vmap.opts.extraTip = (mx, my) => { const hit = spotAt(mx, my); return hit?.v ? vehiclePop(hit.v) : hit ? stationPopHtml(hit) : null; };   // its popup
     vmap.opts.goalAt = (mx, my) => { const hit = spotAt(mx, my); return hit?.v ? hit.v.loc : hit?.s.location; };   // what extraTip is about, for the players' directions
     canvas.addEventListener("mouseleave", () => { setHover(null); hideCargoPop(); });
@@ -736,7 +757,7 @@ const Vehicles = (() => {
     for (const [kind, list] of groups) for (const s of list) {
       if (mv === vmap && shownSt && !shownSt.has(s.ID) && s.ID !== selSt) continue;   // hidden by the Stations table's filters
       const p = mv.toScreen(worldToImg(s.location.x, s.location.y)), d = Math.hypot(p.x - mx, p.y - my);
-      if (d < bd) { bd = d; best = { kind, s, d }; }
+      if (d < bd) { bd = d; best = { kind, s, d, key: stationKey(mv, kind, s) }; }   // key: its entry in the legend
     }
     return best;
   }
@@ -764,7 +785,7 @@ const Vehicles = (() => {
   function stationPopHtml({ kind, s }, list) {
     const docked = dockedAt(s, list), dockRow = docked.length ? Pop.row("Vehicles here", docked.map(v => `${esc(v.type)} ${esc(shortId(v.id))}`).join(", ")) : "";
     if (kind === "truck") {
-      const mode = Pop.powerWhy(s.PowerInfo) ? "No power" : truckBusy(s), swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
+      const mode = stationOff(s) ? "No power" : truckBusy(s), swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
       return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "No power" ? "error" : mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
         Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
@@ -772,8 +793,8 @@ const Vehicles = (() => {
           (swaps.length ? Pop.note(`⚠ ${SWAP} for ${esc(swaps.map(vehicleName).join(", "))}: other stations on ${swaps.length === 1 ? "its route stock" : "their routes stock"} another fuel`, "warn-text") : "") : "") + Pop.where(s.location);
     }
     if (kind === "train") {
-      const plats = s.CargoInventory || [];
-      return Pop.head(s.Name, { id: shortId(s.ID), sub: "train station", status: `${plats.length} platform${plats.length === 1 ? "" : "s"}`, color: STATION_COLOR.train }) + stationWhy(kind, s) +
+      const plats = s.CargoInventory || [], off = stationOff(s);
+      return Pop.head(s.Name, { id: shortId(s.ID), sub: "train station", status: off ? "No power" : `${plats.length} platform${plats.length === 1 ? "" : "s"}`, color: off ? VEH_STATUS_COLOR.error : STATION_COLOR.train }) + off +
         Pop.sec("Station") + dockRow + stationPower(s) +
         (plats.map((pl, i) => Pop.sec(`Platform ${i + 1} · ${pl.LoadingMode || pl.Name || "freight"}${pl.DockingStatus && !/None/.test(pl.DockingStatus) ? " · " + pl.DockingStatus : ""}`) +
           Pop.items(pl.Inventory, { max: 6 })).join("") || Pop.note("no freight platforms")) + Pop.where(s.location);
@@ -907,10 +928,10 @@ const Vehicles = (() => {
       }
     }
     ctx.font = "11px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
-    // each station type is its own layer; label priority when names collide: train, then truck, then drone
-    if (on("trainStations")) for (const s of trainStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.train, "#e2d4fb", focus.fade?.(s));
-    if (on("truckStations")) for (const s of truckStations) if (!skip(s)) drawStation(mv, s, STATION_COLOR.truck, "#ffffff", focus.fade?.(s));
-    if (on("dronePorts")) for (const s of dronePorts) if (!skip(s)) drawStation(mv, s, STATION_COLOR.drone, "#fde2f0", focus.fade?.(s));
+    // each station type is its own layer, and the ones with a problem are red (a layer too, see stationKey);
+    // label priority when names collide: train, then truck, then drone
+    for (const [kind, list, label] of [["train", trainStations, "#e2d4fb"], ["truck", truckStations, "#ffffff"], ["drone", dronePorts, "#fde2f0"]])
+      if (lit(mv, STATION_LAYER[kind])) for (const s of list) if (!skip(s) && on(stationKey(mv, kind, s))) drawStation(mv, s, stationColor(kind, s, mv), label, focus.fade?.(s));
   }
 
   // called by the shared map each frame, after it has drawn the map image
@@ -929,21 +950,21 @@ const Vehicles = (() => {
       fade: onRoute && (s => !onRoute(s)), fadeLink: ownLink && (l => !ownLink(l)), rail: selV?.rail ? selV.net ??= railNet?.at(selV.loc) : null });
 
     if (focusStops) {   // stops drawn even if the Stations layer is off; dotted guide from vehicle to its next stop
-      const { color } = stopsFor(focusV), at = vStops.get(focusV.id) || [];
+      const { kind } = stopsFor(focusV), at = vStops.get(focusV.id) || [];
       const m = motion.get(focusV.id), vp = m && toScreen(interp(m, now));
       for (const { s: next } of at) if (vp && next.Name === focusV.nextStop) {   // (stations that share the name: FRM doesn't say which, so each)
         const q = toScreen(worldToImg(next.location.x, next.location.y));
         ctx.setLineDash([2, 5]); ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(vp.x, vp.y); ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.setLineDash([]);
       }
-      for (const { s } of at) drawStopHighlight(s, color, stopTag(focusV, s, at), s.Name === focusV.nextStop, focusV.id === selId);
+      for (const { s } of at) drawStopHighlight(s, stationColor(kind, s), stopTag(focusV, s, at), s.Name === focusV.nextStop, focusV.id === selId);
     }
     // the hovered and the selected station: drawn like a stop (whatever layers are on) and ringed like anything else on a map.
     // The other stations its vehicles stop at are drawn big too, ringed like the vehicles
-    for (const [s, strong] of linked) if (s.ID !== hoverSt && s.ID !== selSt && !ownStop?.(s)) drawStopHighlight(s, STATION_COLOR[rowOf(s)?.kind], "", false, strong);
+    for (const [s, strong] of linked) if (s.ID !== hoverSt && s.ID !== selSt && !ownStop?.(s)) drawStopHighlight(s, stationColor(rowOf(s)?.kind, s), "", false, strong);
     for (const id of new Set([hoverSt, selSt])) {
       const r = id && rowOf({ ID: id }); if (!r) continue;
-      if (!ownStop?.(r.s)) drawStopHighlight(r.s, STATION_COLOR[r.kind]);
+      if (!ownStop?.(r.s)) drawStopHighlight(r.s, stationColor(r.kind, r.s));
       vmap.ring(toScreen(worldToImg(r.s.location.x, r.s.location.y)), 13, id, id === selSt, null, r.s.Name);
     }
 

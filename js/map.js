@@ -34,12 +34,12 @@ const Pop = {
   why: (cls, html) => `<div class="mp-why ${cls}">${html}</div>`,
   // how far short of the full rate: "−15/min (33%)"
   short: (cur, max, unit = "/min") => max > 0 ? ` <small>−${fmtRate(Math.max(0, max - cur))}${unit.startsWith("/") ? "" : " "}${unit.trim()} (${pct(Math.max(0, max - cur) / max * 100)})</small>` : "",
-  // no power: not wired up, or the grid's fuse blew (with what the grid wants vs what it can make)
-  powerWhy(pi) {
+  // no power: not wired up, or the grid's fuse blew (with what the grid wants vs what it can make), or (dead) the caller knows nothing reaches it
+  powerWhy(pi, dead) {
     if (!pi) return "";
     if (pi.CircuitID == null || pi.CircuitID < 0) return Pop.why("bad", "No power: not connected");
     const g = PowerNet.gridOf(pi.CircuitID);
-    if (!pi.FuseTriggered && !g?.FuseTriggered) return "";
+    if (!pi.FuseTriggered && !g?.FuseTriggered) return dead ? Pop.why("bad", "No power: nothing is reaching it from its grid") : "";
     const need = g?.PowerMaxConsumed || 0, cap = g?.PowerCapacity || g?.PowerProduction || 0;
     return Pop.why("bad", `Fuse tripped${need && cap ? `: needs ${fmtNum(need)} of ${fmtNum(cap)} MW${need > cap ? ` <small>(+${pct((need - cap) / cap * 100)})</small>` : ""}` : ""}`);
   },
@@ -1106,7 +1106,7 @@ class MapView {
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       let sel = p ? this.pointSel(p) : seg ? { key: hit.key } : this.opts.legendAt ? this.opts.legendAt(mx, my) : null;
       if (!sel && !p && !seg && !this.opts.drawsNetwork && NET_KEYS().some(k => this.isOn(k))) {
-        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: STATION_LAYER[st.kind] };
+        const st = Vehicles.stationAt(mx, my, this); if (st) sel = { key: st.key };
       }
       this.markLegend(sel);
       this.canvas.style.cursor = p || seg || tip ? "pointer" : "";
@@ -1250,7 +1250,7 @@ class MapView {
     const src = !l.own && SOURCES.find(x => x.owns(l.key));
     if (src && !src.loaded) return "–";
     if (!l.own && NET_KEYS().includes(l.key) && !Vehicles.hasNetworkData()) return "–";
-    return l.count ? l.count() : (this.points[l.key] || []).length;
+    return l.count ? l.count(this) : (this.points[l.key] || []).length;
   }
   // what the markers on this map mean: status colours of the status-coloured layers that are on, then a key for the
   // other layers that are on and have something to show. Only rebuilt when it changes.
@@ -1384,7 +1384,8 @@ class MapView {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     const w = Math.max(x1 - x0, 40), h = Math.max(y1 - y0, 40);
-    const s = tap.n === 2 ? this.view.s : Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / h, tap.n ? NEAR : 3);   // (a double click: only its centre)
+    const fit = Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / h);
+    const s = tap.n === 2 ? Math.min(this.view.s, fit) : Math.min(fit, tap.n ? NEAR : 3);   // (a double click: only its centre, from further out if it wouldn't all be in view)
     this.goTo({ s, ox: r.width / 2 - (x0 + x1) / 2 * s, oy: r.height / 2 - (y0 + y1) / 2 * s }, animate);
   }
   // move the view to t = { s, ox, oy }; animate: glide there (~0.35 s, zoom eased in log scale so it feels even).
@@ -1528,18 +1529,22 @@ class MapView {
     ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.beginPath();
     for (let i = 0; i < n; i++) { ctx.moveTo(s.x + rad * Math.cos(i * a), s.y + rad * Math.sin(i * a)); ctx.arc(s.x, s.y, rad, i * a, (i + (fol ? 0.6 : 1)) * a); }
     ctx.stroke(); ctx.globalAlpha = 1;
-    // for the arrows on the edge (what's ringed in a colour of its own goes with the selection: only while it's the one hovered; not what's followed: it's in the middle)
+    // for the arrows on the edge (not what's followed: it's in the middle). What's ringed in a colour of its own goes with the
+    // selection, so it counts by itself only while it's the one hovered, or (own) when it's all there is: see edges
     const own = ctx.strokeStyle !== "#fa9549";
-    if (!fol && (!own || id != null && id === this.hoverId)) this.rung.push({ x: s.x, y: s.y, sel: own ? false : id != null && this.picked?.id === id ? 2 : !!sel, label });
+    if (fol) return;
+    if (!own || id != null && id === this.hoverId) this.rung.push({ x: s.x, y: s.y, sel: own ? false : id != null && this.picked?.id === id ? 2 : !!sel, label });
+    if (own) this.rung.push({ x: s.x, y: s.y, sel: !!sel, own, label });
   }
   // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
   // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
-  // the selection's arrow goes there
+  // the selection's arrow goes there. A selection that's only things ringed in their own colours (an item's machines, a
+  // switch's two sides) is those; next to something ringed orange they only go with it
   edges(r) {
     const ctx = this.ctx, cx = r.width / 2, cy = r.height / 2, m = 2, v = this.view;   // m: its tip is right at the edge
     this.aims = [];
     for (const sel of [false, true, 2]) {   // hovered, selected, and the player who's picked
-      const t = this.rung.filter(o => o.sel === sel), d = o => Math.hypot(o.x - cx, o.y - cy);
+      const all = this.rung.filter(o => o.sel === sel), t = all.some(o => !o.own) ? all.filter(o => !o.own) : all, d = o => Math.hypot(o.x - cx, o.y - cy);
       if (!t.length || t.some(o => o.x >= 0 && o.y >= 0 && o.x <= r.width && o.y <= r.height)) continue;
       const o = t.reduce((a, b) => d(a) <= d(b) ? a : b), dx = o.x - cx, dy = o.y - cy;
       const k = Math.min((cx - m) / Math.abs(dx || 1e-9), (cy - m) / Math.abs(dy || 1e-9)), side = (cx - m) / Math.abs(dx || 1e-9) < (cy - m) / Math.abs(dy || 1e-9);
@@ -1848,5 +1853,5 @@ class MapView {
   }
 }
 
-const NET_KEYS = () => Vehicles.networkLayers().map(l => l.key);
+const NET_KEYS = () => Vehicles.networkLayers().filter(l => !l.always).map(l => l.key);   // (not Problem: it shows nothing on its own)
 SOURCES.push(Players, Logistics, PowerNet, Storage, Hyper, FactorySrc, VehSrc, ResSrc);
