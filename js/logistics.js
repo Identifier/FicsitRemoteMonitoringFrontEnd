@@ -232,7 +232,7 @@ function makeNetTab(kind) {
       { key: "touches", label: "Connects", minW: 120, title: "Buildings at the ends of this network, storage included",
         filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => Object.keys(r.touches)[0] || "",
         cell: r => lines(Object.entries(r.touches).map(([k, n]) => `${icon(k, "icon sm")}${n} × ${esc(k)}`)) || `<span class="muted">nothing found</span>`,
-        tip: r => Object.keys(r.touches).length > 3 && Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
+        tip: (r, td) => (Object.keys(r.touches).length > 3 || td.scrollWidth > td.clientWidth + 1) && Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
       { key: "tiers", label: "Tiers", minW: 100, title: `The ${noun}s on this network by tier. Hover a row for what each tier carries`, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `${tierName(t)} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => lines(tiers(r).map(([t, c], i, a) => tierName(t) + (a.length > 1 ? ` ×${fmtNum(c)}` : ""))), tip: r => Pop.head("Tiers", { sub: "pieces · each carries" }) + tiers(r).map(([t, c]) => Pop.row(tierName(t), `×${fmtNum(c)} · ${fmtNum(RATE[t])}${Pop.unit(UNIT)}`)).join("") },
       { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: r => capText(r), noun: "" }, tip: capTip,

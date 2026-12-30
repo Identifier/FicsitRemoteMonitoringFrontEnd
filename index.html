@@ -762,7 +762,7 @@ document.addEventListener("mousemove", e => {
   const el = e.target.closest(CLIPPABLE);
   const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
   const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
-  const html = col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row)) ||
+  const html = col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row, cell)) ||
     clipped && el.textContent.trim() && `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
   if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
   else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
