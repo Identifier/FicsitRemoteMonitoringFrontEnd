@@ -668,7 +668,7 @@ const FactorySrc = {
   },
 };
 // Vehicles on any map: one arrow per vehicle, coloured by status (the Vehicles tab draws its own, per type).
-const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
+const VEH_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", full: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
 const VehSrc = {
   list: [], maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, owns: k => k === "veh",
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 3000); },
@@ -741,7 +741,7 @@ const LEGEND_SETS = {
   gens:      { name: "Generators", shape: "diamond", list: () => Power.G_STATUS },
   gensShared: { name: "Generators", shape: "diamond", list: () => ({ ...Power.G_STATUS, running: { ...Power.G_STATUS.running, color: GEN_COLOR } }) },
   consumers: { name: "Consumers", list: () => ({ on: { label: "Powered", color: "#8c94a1" }, off: { label: "No power", color: "var(--bad)" } }) },
-  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking },
+  vehicles:  { name: "Vehicles", shape: "arrow", list: () => ({ moving: { label: "Moving", color: VEH_COLOR.moving }, docking: { label: "Docking", color: VEH_COLOR.docking }, full: { label: "Output full", color: VEH_COLOR.full },
                stopped: { label: "Stopped", color: VEH_COLOR.stopped }, driven: { label: "Driven", color: VEH_COLOR.driven }, error: { label: "Problem", color: VEH_COLOR.error } }) },
   sinks:     { name: "AWESOME Sinks", shape: "drain", list: () => ({ on: { label: "Powered", color: "#818cf8" }, off: { label: "No power", color: "var(--bad)" } }) },
 };

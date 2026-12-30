@@ -177,10 +177,10 @@ const Overview = (() => {
     const types = Object.keys(Vehicles.TYPES).filter(t => veh.some(v => v.type === t));
     const errs = veh.filter(v => v.status === "error");
     $("ovVeh").innerHTML = `<div class="big">${veh.length} <small>vehicles</small></div>
-      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span> · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
+      <div class="t-sub"><span style="color:var(--ok)">${vc("moving")} moving</span> · <span style="color:var(--info)">${vc("docking")} docking</span>${vc("full") ? ` · <span style="color:var(--info)">${vc("full")} output full</span>` : ""} · ${vc("stopped")} stopped${vc("error") ? ` · <span style="color:var(--bad)">${vc("error")} stuck</span>` : ""}</div>
       <div class="vtypes">${types.map(t => { const vs = veh.filter(v => v.type === t), c = st => vs.filter(v => v.status === st).length;
         return `<div class="vt"><span class="with-icon">${Vehicles.typeImg(t)}<b>${vs.length}</b> ${esc(t)}${vs.length === 1 ? "" : "s"}</span>
-          <span class="vt-st">${["moving", "docking", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
+          <span class="vt-st">${["moving", "docking", "full", "stopped", "driven", "error"].filter(st => c(st)).map(st => `<span class="pill s-${st}">${c(st)} ${Vehicles.STATUS_LABEL[st].toLowerCase()}</span>`).join("")}</span></div>`; }).join("")}</div>
       ${errs.length ? `<h3>Stuck</h3>${errs.map(v => `<div class="kvrow"><span>${esc(Vehicles.vehicleName(v))}</span><b class="bad-text">${esc(Vehicles.vehicleProblem(v) || "error")}</b></div>`).join("")}` : ""}`;
 
     // ---- Progression: tier, Space Elevator parts, HUB milestone parts, coupons
