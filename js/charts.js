@@ -27,7 +27,7 @@ function settleWidths(ws, avail, dragIndex = -1) {
 // Segmented control (one choice per group, like radio buttons). opts = [{ v, label, n?, dot?, title? }];
 // each button carries data-g=group and data-v=value for the tab's click handler.
 const segControl = (group, opts, isOn) => `<div class="seg" role="radiogroup">${opts.map(o =>
-  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` title="${esc(o.title)}"` : ""}>` +
+  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` data-tip="${esc(o.title)}"` : ""}>` +
   `${o.dot ? `<i class="sw" style="background:${o.dot}"></i>` : ""}${o.label}${o.n != null ? ` <span class="n">${typeof o.n === "number" ? fmtNum(o.n) : o.n}</span>` : ""}</button>`).join("")}</div>`;
 
 // Bring a table row into view inside its scrolling box, centred. (scrollIntoView "nearest" can leave the row
@@ -126,7 +126,7 @@ function setSeg(el, html) {
     const o = old[i];
     if (o.className !== b.className) o.className = b.className;
     o.setAttribute("aria-checked", b.getAttribute("aria-checked"));
-    if (o.title !== b.title) o.title = b.title;
+    if (o.dataset.tip !== b.dataset.tip) o.dataset.tip = b.dataset.tip || "";
     if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML;
   });
 }

@@ -439,32 +439,14 @@ const Vehicles = (() => {
   }
   const routePop = v => v.route === null ? Pop.note(`Stock FRM reports every route as the placeholder "PathName".`) : v.route.length &&
     Pop.head(vehicleName(v), { id: shortId(v.id), sub: `route · ${v.route.length} stop${v.route.length === 1 ? "" : "s"}`, status: statusLabel(v), color: VEH_STATUS_COLOR[v.status] }) + stopsPop(v, true);
-  // Hover text in the tables and the header is a popup card like the maps', not the browser's slow plain tooltip: a column's
-  // tip(row) builds its cells' card, and any title="…" becomes a card of its text
-  function cards(el) {
-    const strip = () => el.querySelectorAll("[title]").forEach(x => { x.dataset.tip = x.title; x.removeAttribute("title"); });
-    let on = false;
-    el.addEventListener("mousemove", e => {
-      strip();
-      const td = !e.buttons && e.target.closest("tbody td"), row = td && td.parentElement.row, own = !e.buttons && e.target.closest("[data-tip]");
-      const text = own && !own.textContent.startsWith(own.dataset.tip) && own.dataset.tip;   // (not a heading's own words again)
-      const html = (row && (td.closest("#vTable") ? table : stTable).cols[td.cellIndex].tip?.(row)) || (text && `<div class="row"><span>${esc(text)}</span></div>`);
-      if (html) { e.stopPropagation(); cargoPop.dataset.clip = ""; showPopAt(html, e.clientX, e.clientY); }   // (and not the cut-off text's popup)
-      else if (on) hideCargoPop();
-      on = !!html;
-    });
-    onLeave(el, () => { if (on) hideCargoPop(); on = false; });
-    return strip;
-  }
-
-  let table, stTable, untitle, shownSt = null;   // shownSt: the IDs of the stations the Stations table's filters leave (the map shows those)
+  let table, stTable, shownSt = null;   // shownSt: the IDs of the stations the Stations table's filters leave (the map shows those)
   const visible = () => table.filtered;
   function renderTable() {
     // (not until every kind of station has arrived: the table sizes its columns from the first rows it's given)
     const rows = Object.values(stationStatus).includes("loading") ? [] : stationRows(), count = (t, all) => t.filtered.length < all.length ? `${t.filtered.length} of ${all.length}` : `${all.length}`;
     if (selSt && !rows.some(r => r.id === selSt)) selSt = null;   // gone
     link(); sampleFlow(rows);
-    table.render(vehicles); stTable.render(rows); untitle();
+    table.render(vehicles); stTable.render(rows);
     shownSt = new Set(stTable.filtered.map(r => r.id));
     $("vCount").textContent = count(table, vehicles) + (selSt ? ` · ${visible().filter(relV).length} stop there` : "");   // (at the selected station)
     $("sCount").textContent = count(stTable, rows) + (selId ? ` · ${stTable.filtered.filter(relS).length} on its route` : "");
@@ -485,7 +467,6 @@ const Vehicles = (() => {
       onLeave(t.el, () => setHover(null));
       onPick(t.el, ROWS, ({ dataset: d }) => d.st ? pick(d.st, false, true) : pick(d.id));
     }
-    untitle = cards(root.querySelector(".pcol")); cards($("statsVeh"));
     onPick($("statsVeh"), "[data-swaps]", () => { table.setFilter("fuel", table.f.fuel?.includes(SWAP) ? [] : [SWAP]); table.el.scrollTop = 0; });
   }
   // select a vehicle, or a station (null: nothing): its row and marker stand out. A vehicle: what's off its route fades

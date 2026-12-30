@@ -341,9 +341,6 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
     });
-    $(id("Tiles")).addEventListener("mousemove", e => { const t = e.target.closest("[data-tip]"); if (!t) return;   // a tile's popup
-      e.stopPropagation(); cargoPop.dataset.clip = "1";
-      showPopAt(Pop.head(t.querySelector(".t-label").textContent.trim()) + t.dataset.tip.split("\n").map(l => Pop.note(esc(l), "")).join(""), e.clientX, e.clientY); });
     const ROWS = "tr[data-net], tr[data-st], [data-pump]";
     onPick(root, ROWS, ({ dataset: d }) => d.net ? pick("net", d.net) : d.st ? pick("st", d.st) : pick("pump", d.pump));
     for (const el of [table.el, stTable.el, $(id("Side"))]) if (el) {   // hovering a row picks it out on the map

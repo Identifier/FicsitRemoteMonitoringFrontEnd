@@ -756,22 +756,35 @@ function showPopAt(html, x, y) {
   cargoPop.style.top = (y + 18 + r.height > innerHeight ? Math.max(8, y - r.height - 10) : y + 18) + "px";
 }
 
-// ---- cut-off text ------------------------------------------------------------------
-// Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
-// A table column can have more to say: what its header means (title), or more about a cell (tip), shown instead.
-// The Production machine rows have their own richer hover popup, so they're skipped.
+// ---- hover popups ------------------------------------------------------------------
+// What's under the mouse says more in a popup card like the maps', not in the browser's slow, plain tooltip:
+//  - a table column: what its header means (title), or more about a cell (tip(row, td) -> html)
+//  - anything with data-tip="…" or title="…": its lines, a tile's under its label
+//  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
+// The Production machine rows and the maps have their own richer hover popups, so they're skipped.
 const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
-document.addEventListener("mousemove", e => {
+let popAt = null;   // where the mouse last moved
+function hoverPop(e, show = true) {
   if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
-  const el = e.target.closest(CLIPPABLE);
-  const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+  for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins the card
+    if (!t.textContent.trim()) t.ariaLabel ||= t.title;   // (a button that's only an icon keeps its name)
+    t.dataset.tip = t.title; t.removeAttribute("title");
+  }
+  if (!show) return;
+  const el = e.target.closest(CLIPPABLE), own = e.target.closest("[data-tip]"), tip = own?.dataset.tip, label = tip && own.querySelector(".t-label");
   const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
-  const html = col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row, cell)) ||
-    clipped && el.textContent.trim() && `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
+  const html = !e.buttons && (   // (not while something is dragged)
+    col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row, cell)) ||
+    tip && (label ? Pop.head(label.textContent.trim()) : "") + tip.split("\n").map(l => Pop.note(esc(l), l[0] !== "⚠" ? "" : own.classList.contains("bad") ? "bad-text" : "warn-text")).join("") ||
+    el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) && el.textContent.trim() && Pop.note(esc(el.textContent.replace(/\s+/g, " ").trim()), ""));
   if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
   else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
-});
-addEventListener("wheel", () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });   // what it was about scrolls away
+}
+document.addEventListener("mousemove", e => hoverPop(popAt = e));
+document.addEventListener("mouseover", e => hoverPop(e, false));   // (what's redrawn under a mouse that stays put)
+// while the mouse rests on it the card keeps up with what it's about; scrolling puts it away until the mouse moves again
+every(() => { const el = document.elementFromPoint(popAt.clientX, popAt.clientY); if (el) hoverPop({ target: el, clientX: popAt.clientX, clientY: popAt.clientY }); }, 1000, () => cargoPop.dataset.clip);
+addEventListener("wheel", () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });
 
 // ---- expand any panel to full screen ------------------------------------------------
 // Every panel gets a button in its top-right corner that makes it fill the
