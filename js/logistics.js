@@ -45,15 +45,15 @@ function makeNetTab(kind) {
   const UNIT = BELT ? "items/min" : "m³/min", SIDE = { prod: ["Production", "Producers"], cons: ["Consumption", "Consumers"] };
   const flows = (n, side) => { const f = netSide(n, side); return side === "prod" ? [...f, ...carries(n).filter(i => !f.some(x => x.item === i)).map(item => ({ item }))] : f; };
   const total = (n, side, i) => netSide(n, side).reduce((a, f) => a + f.v[i], 0);   // i: 0 = now, 1 = max
-  const flowCell = (n, side) => { const f = flows(n, side), max = total(n, side, 1);   // two lines whatever it carries: every icon with the rate now (the names show once the column is made wider), then the max
-    return (f.length ? `<span class="with-icon cut">${f.slice(0, 3).map(x => icon(x.item, "icon sm")).join("")}<span>${esc(f.map(x => x.item).join(", "))}</span>${max ? fmtRate(total(n, side, 0)) : ""}</span>` : `<span class="muted">–</span><br>`) +
-      `<span class="muted sub">${max ? `max ${fmtRate(max)}` : f.length ? "no producers" : side === "cons" ? "no consumers" : NOTHING.toLowerCase()}</span>`; };
+  const flowCell = (n, side) => { const f = flows(n, side), max = total(n, side, 1);   // two lines whatever it carries: every icon, the names as far as they fit, and the rate now; then the max
+    return (f.length ? `<span class="with-icon cut">${f.slice(0, 3).map(x => icon(x.item, "icon sm")).join("")}<span>${esc(f.map(x => x.item).join(", "))}</span>${max ? fmtRate(total(n, side, 0)) + (BELT ? "" : " m³") : ""}</span>` : `<span class="muted">–</span><br>`) +
+      `<span class="muted sub">${max ? `max ${fmtRate(max)} ${UNIT}` : f.length ? "no producers" : side === "cons" ? "no consumers" : NOTHING.toLowerCase()}</span>`; };
   // the popups over those cells and over Bottleneck: each kind of producer or consumer, with what it makes or takes
   const sidePop = (n, side, sum) => { const f = netSide(n, side), rows = f.flatMap(x => x.kinds.map(([k, v]) => [x.item, k, v])).sort((a, b) => b[2][1] - a[2][1]);
     return Pop.sec(SIDE[side][1] + (sum && rows.length ? NOW_MAX : "")) + (rows.slice(0, 6).map(([item, k, v]) => Pop.row(`${esc(k)} <small>×${v[2]}</small>`, `${icon(item, "icon sm")} ${rateText(v, UNIT)}`)).join("") +
       (rows.length > 6 ? Pop.note(`+${rows.length - 6} more`) : "") + (sum && rows.length > 1 ? Pop.row("Total", rateText([0, 1].map(i => total(n, side, i)), UNIT), "total") : "") || Pop.note("none")); };
-  const flowTip = (n, side) => { const rows = sideRows(n, side, UNIT, side === "prod" ? carries(n) : []);
-    return Pop.head(SIDE[side][0], { sub: n[side] && "now / max" }) + (rows.length ? rows.slice(0, 8).join("") + (rows.length > 8 ? Pop.note(`+${rows.length - 8} more`) : "") + (n[side] ? sidePop(n, side) : "")
+  const flowTip = (n, side) => { const f = flows(n, side);   // the names in full, each kind of producer or consumer, then the items nothing on it makes
+    return Pop.head(SIDE[side][0], { sub: n[side] && f.map(x => esc(x.item)).join(", ") }) + (f.length ? (n[side] ? sidePop(n, side, true) : "") + f.filter(x => !x.v).map(x => Pop.item(x.item, `<span class="muted">no producers</span>`)).join("")
       : Pop.note(side === "cons" ? "no consumers" : BELT ? "unknown: nothing feeding it says what it gives" : "empty")); };
   const RATE = BELT ? BELT_IPM : PIPE_M3, speed = t => `Mk.${t}${Pop.unit(`${fmtNum(RATE[t])} ${UNIT}`)}`;
   const capTip = n => { const t = Object.keys(n.tiers).map(Number), slow = Math.min(...t), cap = t.find(x => RATE[x] === n.cap);
@@ -221,17 +221,17 @@ function makeNetTab(kind) {
       <section class="card map-panel lg-map"><div id="${id("Map")}"></div></section>`;
     const cols = [
       { key: "prod", label: "Production", num: true, fitContent: true, val: r => total(r, "prod", 0), cell: r => flowCell(r, "prod"), tip: r => flowTip(r, "prod"),
-        title: `${BELT ? "What is put on this network (belts don't report what is on them, so it is what the buildings feeding it give)" : "The fluid in this network"}, and how much of it its producers make per minute right now; underneath, the max they could make, running non-stop at the clock speeds they are set to. That is not what the ${noun}s can carry: see Tiers and Bottleneck. ${BELT ? "An item that only storage or a station puts on it has no rate. " : ""}Hover a row for each kind of producer; make the column wider to see the names`,
+        title: `${BELT ? "What is put on this network (belts don't report what is on them, so it is what the buildings feeding it give)" : "The fluid in this network"}, and how much of it its producers make per minute right now; underneath, the max they could make, running non-stop at the clock speeds they are set to. That is not what the ${noun}s can carry: see Tiers and Bottleneck. ${BELT ? "An item that only storage or a station puts on it has no rate. " : ""}Hover a row for each kind of producer; make the column wider for the names in full`,
         filter: { value: r => carries(r).length ? carries(r) : NOTHING, noun: BELT ? "items" : "fluids", label: v => v === NOTHING ? v : icon(v, "icon sm") + esc(v) } },
       { key: "cons", label: "Consumption", num: true, fitContent: true, val: r => total(r, "cons", 0), cell: r => flowCell(r, "cons"), tip: r => flowTip(r, "cons"),
-        title: `What the consumers ${BELT ? "this network feeds" : "on this network"} take of ${BELT ? "its items" : "its fluid"} per minute right now; underneath, the max they could take, running non-stop at the clock speeds they are set to. ${BELT ? "Storage, stations and sinks have" : "A fluid buffer has"} no rate. Hover a row for each kind of consumer; make the column wider to see the names`,
+        title: `What the consumers ${BELT ? "this network feeds" : "on this network"} take of ${BELT ? "its items" : "its fluid"} per minute right now; underneath, the max they could take, running non-stop at the clock speeds they are set to. ${BELT ? "Storage, stations and sinks have" : "A fluid buffer has"} no rate. Hover a row for each kind of consumer; make the column wider for the names in full`,
         filter: { value: r => flows(r, "cons").length ? flows(r, "cons").map(x => x.item) : "None", noun: BELT ? "items" : "fluids", label: v => v === "None" ? v : icon(v, "icon sm") + esc(v) } },
       { key: "feeds", label: "Feeds", minW: 90, val: r => feeds(r),
         filter: { value: r => feeds(r), noun: "feeds", all: () => Object.entries(FEEDS).map(([k, [l, c]]) => ({ value: k, label: `<i class="sw" style="background:${c}"></i> ${l}` })) }, cell: r => { const [l, c] = FEEDS[feeds(r)]; return `<span class="pill" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${l}</span>`; },
         tip: r => FEEDS[feeds(r)][2] && Pop.note(FEEDS[feeds(r)][2], "") },
       { key: "touches", label: "Connects", minW: 120, title: "Buildings at the ends of this network, storage included",
         filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => Object.keys(r.touches)[0] || "",
-        cell: r => lines(Object.entries(r.touches).map(([k, n]) => `${n} × ${esc(k)}`)) || `<span class="muted">nothing found</span>`,
+        cell: r => lines(Object.entries(r.touches).map(([k, n]) => `${icon(k, "icon sm")}${n} × ${esc(k)}`)) || `<span class="muted">nothing found</span>`,
         tip: r => Object.keys(r.touches).length > 3 && Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
       { key: "tiers", label: "Tiers", minW: 100, title: `The ${noun}s on this network by tier. Hover a row for what each tier carries`, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `${tierName(t)} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => lines(tiers(r).map(([t, c], i, a) => tierName(t) + (a.length > 1 ? ` ×${fmtNum(c)}` : ""))), tip: r => Pop.head("Tiers", { sub: "pieces · each carries" }) + tiers(r).map(([t, c]) => Pop.row(tierName(t), `×${fmtNum(c)} · ${fmtNum(RATE[t])}${Pop.unit(UNIT)}`)).join("") },
