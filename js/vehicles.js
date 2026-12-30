@@ -283,7 +283,6 @@ const Vehicles = (() => {
   // port flies to it. A drone only counts while its home port still says what it said when the drone was made (the drones
   // aren't fetched on every tab).
   const PORT_NEWS = ["Not Enough Fuel", "Cannot Unload", "Unloading", "Loading", "Docking", "Taking Off", "En Route"];   // biggest first
-  const ST_COLOR = { error: "var(--bad)", serious: "var(--serious)", docking: "var(--info)", stopped: "var(--muted)" };   // a station's status pill in a card, as in the table
   const paired = s => s.PairedStation && s.PairedStation !== "None";
   const lonePort = s => !paired(s) && ((s.DroneStatus || "No Drone") !== "No Drone" || !dronePorts.some(p => fixName(p.PairedStation) === s.Name));
   function portState(s) {
@@ -390,7 +389,7 @@ const Vehicles = (() => {
   const NA = `<span class="muted">—</span>`, UNKNOWN = `<span class="muted">?</span>`, SETTING = { "?": "Not reported", null: "No such setting" };
   const setting = x => x == null ? NA : x === "?" ? UNKNOWN : esc(x);
   const rowOf = s => stTable.rows?.find(r => r.id === s.ID);
-  const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: ST_COLOR[r.st] }) + body;
+  const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: VEH_STATUS_COLOR[r.st] }) + body;
   // what a station holds, with how fast each item changes
   const holds = (r, max) => !r.items.length ? Pop.note("empty") : r.items.slice(0, max).map(i => { const f = flowOf(r, i);
     return Pop.item(i.name, `${fmtNum(i.amount)}${i.unit ? Pop.unit(i.unit) : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
@@ -744,7 +743,7 @@ const Vehicles = (() => {
     return items.map(i => { const it = itemOf(i.Name, i.Amount);
       return `<div class="row"><span>${esc(i.Name)}</span><b>${it.unit ? Math.round(it.amount).toLocaleString() + " " + it.unit : "×" + it.amount.toLocaleString()}</b></div>`; }).join("");
   };
-  const VEH_STATUS_COLOR = { moving: "var(--ok)", docking: "var(--info)", stopped: "#c5cad3", driven: "var(--driven)", error: "var(--bad)" };
+  const VEH_STATUS_COLOR = { moving: "var(--ok)", docking: "var(--info)", stopped: "#c5cad3", driven: "var(--driven)", error: "var(--bad)", serious: "var(--serious)" };
   const stationPower = s => s.PowerInfo ? Pop.row("Power", Pop.mw(s.PowerInfo.PowerConsumed || 0, s.PowerInfo.MaxPowerConsumed)) + Pop.grid(s.PowerInfo.CircuitID) : "";
   // vehicles parked at a station right now
   const dockedAt = (s, list = vehicles) => list.filter(v => atStation(v, s) && (v.status === "docking" || v.status === "stopped"));
@@ -752,7 +751,7 @@ const Vehicles = (() => {
     const docked = dockedAt(s, list), dockRow = docked.length ? Pop.row("Vehicles here", docked.map(v => `${esc(v.type)} ${esc(shortId(v.id))}`).join(", ")) : "";
     if (kind === "truck") {
       const mode = s.LoadMode || "Idle", swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
-      return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: ST_COLOR[mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
+      return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
         Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
         ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Fuel for trucks") + Pop.items(s.FuelInventory) +
@@ -767,7 +766,7 @@ const Vehicles = (() => {
     }
     const dest = paired(s) ? esc(s.PairedStation) : lonePort(s) ? `<span class="warn-text">not paired</span>` : "none (other ports fly here)";
     const port = portState(s);
-    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: port.text, color: ST_COLOR[port.st] }) + stationWhy(kind, s) +
+    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: port.text, color: VEH_STATUS_COLOR[port.st] }) + stationWhy(kind, s) +
       Pop.sec("Port") + portDrones(s, port) + Pop.row("Paired with", dest) + stationPower(s) +
       ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory) : "") +
       Pop.sec("To send") + Pop.items(s.InputInventory) + Pop.sec("Received") + Pop.items(s.OutputInventory) + Pop.where(s.location);
