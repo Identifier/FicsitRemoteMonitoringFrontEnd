@@ -207,7 +207,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
   function render() {
     if (!inited) return;
     const nets = myNets(), list = myStorage();
-    $(id("Tiles")).innerHTML = tiles(nets, list);
+    const tl = $(id("Tiles")), html = tiles(nets, list);
+    if (tl.html !== html) tl.innerHTML = tl.html = html;   // only when they change: rebuilt tiles swallow a click that is under way
     under();
     if (nets.length) table.render(nets);
     if (Storage.loaded) stTable.render(list);
