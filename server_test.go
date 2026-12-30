@@ -166,6 +166,31 @@ func TestBottleneck(t *testing.T) {
 			}
 		}
 	}
+	// … or a pipe that carries less than has to get through it, where there is no way around it
+	buildings = []building{{'p', "Oil Extractor", "well", box{}}, {'p', "Refinery", "r1", box{}}, {'p', "Refinery", "r2", box{}}, {'o', "Fluid Buffer", "tank", box{}}}
+	rates = map[string]map[string][4]float64{"well": {"Oil": {600, 600, 0, 0}}, "r1": {"Oil": {0, 0, 300, 300}}, "r2": {"Oil": {0, 0, 300, 300}}}
+	oil := func(o Obj) Obj { o.Fluid = "Oil"; return o }
+	for _, c := range []struct {
+		name string
+		want []float64 // per piece: what has to get through it, if that is more than it carries
+		segs []Obj
+	}{
+		{"extractor into two refineries", []float64{600, 0, 0}, []Obj{p("1", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "b", "cross", "r2")}},
+		{"big enough", []float64{0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "b", "cross", "r2")}},
+		{"two pipes side by side", []float64{0, 0, 0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "l", "cross", "cross2"), p("1", "r", "cross", "cross2"), p("1", "a", "cross2", "r1"), p("1", "b", "cross2", "r2")}},
+		{"extractor into a buffer", []float64{0}, []Obj{p("1", "in", "well", "tank")}},
+		{"refinery beside the extractor", []float64{0, 0, 0}, []Obj{p("2", "in", "well", "cross"), p("1", "a", "cross", "r1"), p("1", "on", "cross", "r2")}},
+	} {
+		for i := range c.segs {
+			c.segs[i] = oil(c.segs[i])
+		}
+		out, _, _ := networks("pipe", c.segs, joiners, buildings, nil, nil, rates)
+		for i, s := range out {
+			if len(out) != len(c.want) || s.Mk != c.want[i] || s.Mk > 0 && !s.BN {
+				t.Errorf("%s: %s: %v has to get through (bottleneck %v), want %v", c.name, c.segs[i].ID, s.Mk, s.BN, c.want[i])
+			}
+		}
+	}
 }
 
 // The release download is checked before anything is written.

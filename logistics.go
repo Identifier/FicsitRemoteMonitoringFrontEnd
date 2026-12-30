@@ -188,7 +188,7 @@ type logiSeg struct {
 	W   bool       `json:"w"`
 	N   string     `json:"n"`
 	BN  bool       `json:"bn,omitempty"` // a bottleneck: slower than a piece whose whole load it carries
-	Mk  float64    `json:"mk,omitempty"` // … or than what the machines before it can make (belts), items/min
+	Mk  float64    `json:"mk,omitempty"` // … or than what the machines before it can make (a pipe: than has to get through it), per minute
 	Tk  float64    `json:"tk,omitempty"` // … or than what the machines after it can take
 	ID  string     `json:"id,omitempty"` // pipes only
 	// pipes, with head lift data (FRM PR #320): top height, fill, flow, fluid, run, height needed, head lift problem
@@ -536,6 +536,31 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		return 0
 	}
+	// A pipe flows either way. Where there is no way around it, it is also a bottleneck if it carries less than has to
+	// get through it: what the machines at one side make beyond what is taken there, as far as the other side takes
+	// more than is made there. Buffers and stations have no rate, so they count for nothing here.
+	through := func(i int) float64 {
+		var spare [2]float64 // per side: made - taken, at most
+		met := map[string]int{}
+		for e := range spare {
+			if walk(2*i+e, false, func(a int) bool {
+				for _, id := range at[a] {
+					if side, ok := met[id]; ok && side != e {
+						return true // a building with a pipe at both sides
+					} else if !ok {
+						met[id] = e
+						for item := range carried[uf.find(i)] {
+							spare[e] += rates[id][item][1] - rates[id][item][3]
+						}
+					}
+				}
+				return joint.find(a) == joint.find(2*i+1-e)
+			}) {
+				return 0
+			}
+		}
+		return round(max(min(spare[0], -spare[1]), min(spare[1], -spare[0])), 2)
+	}
 	caps := pipeFlow
 	if kind == "belt" {
 		caps = beltIPM
@@ -550,6 +575,11 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		if ok && kind == "belt" && rates != nil {
 			mk, tk = short(2*i, c), short(2*i+1, c)
 			slow = slow || mk+tk > 0
+		} else if ok && rates != nil {
+			if mk = through(i); mk <= c+0.5 {
+				mk = 0
+			}
+			slow = slow || mk > 0
 		}
 		if ok && slow && (n.Cap == nil || c < *n.Cap) {
 			n.Cap = ptr(c) // the network's bottleneck: its slowest such piece
