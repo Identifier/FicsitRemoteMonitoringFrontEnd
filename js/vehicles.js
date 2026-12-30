@@ -110,7 +110,8 @@ const Vehicles = (() => {
   }
 
   // Drones: status comes from the home port; cargo needs the patched FRM (Inventory on getDrone)
-  // port states while the drone itself isn't flying (speed ~0); a flying drone is always "moving", as one that's En Route is
+  // port states while the drone itself isn't flying (speed ~0); a flying drone is always "moving", and one that's En Route but
+  // standing still is "stopped", as a truck or a train waiting its turn is
   const DRONE_STATUS = { "En Route": "moving", "Taking Off": "docking", "Docking": "docking", "Docked": "stopped",
                          "Loading": "docking", "Unloading": "docking", "Not Enough Fuel": "error", "Cannot Unload": "error" };
   const droneSeen = new Map();   // drone id → the drone as last made here (on whichever tab), for the ports' visitors (portState)
@@ -124,7 +125,7 @@ const Vehicles = (() => {
     // A drone that can't unload at its nearest home port isn't in trouble: the port has all it needs ("Output full", as a machine).
     const homeD = port?.location && d.location ? Math.hypot(d.location.x - port.location.x, d.location.y - port.location.y) : Infinity;
     const atHome = !flying && homeD < 2500 && nearestStation({ air: true, loc: d.location }).name === port.Name;
-    let status = portStatus === "Cannot Unload" && atHome ? "full" : DRONE_STATUS[portStatus] === "error" ? "error" : flying ? "moving" : DRONE_STATUS[portStatus] || "stopped";
+    let status = portStatus === "Cannot Unload" && atHome ? "full" : DRONE_STATUS[portStatus] === "error" ? "error" : flying ? "moving" : portStatus !== "En Route" && DRONE_STATUS[portStatus] || "stopped";
     const dest = d.CurrentDestination && d.CurrentDestination !== "No Destination" ? d.CurrentDestination : "";
     const stops = [d.HomeStation, d.HasPairedStation ? d.PairedStation : null].filter(Boolean);
     const inv = (d.Inventory || []).filter(i => i.Amount > 0);
@@ -298,9 +299,10 @@ const Vehicles = (() => {
   // its cards name the visiting drones (but the one its red line names) and tell what the port's own drone is doing and where
   function portDrones(s, { here, own }) {
     const spot = v => { const p = nearestStation(v).s; return p && atStation(v, p) ? p : null; };
+    const still = v => v.error === "En Route" && v.status !== "moving";   // on its way, but not moving
     const doing = v => v.status === "full" ? "waiting to unload" : v.status === "error" ? `<span class="bad-text">${v.error === "Cannot Unload" ? "can't unload" : esc(v.error).toLowerCase()}</span>` :
-      v.error !== "En Route" ? esc(v.error).toLowerCase() : spot(v) && v.speed != null && v.speed <= 1 ? "hovering" : "flying";
-    const where = v => { const p = spot(v); return p ? p === s ? "here" : "at " + esc(p.Name) : v.dest ? "to " + esc(v.dest) : ""; };
+      v.error !== "En Route" ? esc(v.error).toLowerCase() : still(v) ? "stopped" : "flying";
+    const where = v => { const p = spot(v); return p ? p === s ? "here" : "at " + esc(p.Name) : v.dest ? (still(v) ? "on the way to " : "to ") + esc(v.dest) : ""; };
     return here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).map(v => Pop.row("Visitor", esc(vehicleName(v)) + Pop.unit(doing(v)))).join("") +
       (own ? Pop.row("Home drone", doing(own) + Pop.unit(where(own))) : "");
   }
