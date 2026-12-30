@@ -104,7 +104,7 @@ const Overview = (() => {
     // get through them (a network's worst one; the furthest short first)
     const short = new Map();
     for (const b of [...Logistics.belts, ...Logistics.lifts, ...Logistics.pipes]) { const n = Logistics.byId.get(b.n), pipe = n?.kind === "pipe", cap = (pipe ? PIPE_M3 : BELT_IPM)[b.t];
-      for (const [k, who] of [["mk", pipe ? "its machines need" : "producers can make"], ["tk", "consumers can take"]]) if (b[k] && !(short.get(b.n)?.gap >= b[k] - cap))
+      for (const [k, who] of [["mk", pipe ? "its machines need" : "producers can produce"], ["tk", "consumers can consume"]]) if (b[k] && !(short.get(b.n)?.gap >= b[k] - cap))
         short.set(b.n, { pipe, gap: b[k] - cap, text: `${(pipe ? Object.keys(n.prod || {}) : n?.items)?.[0] || "unknown items"} (a ${fmtNum(cap)}/min ${pipe ? "pipe" : "belt"}, ${who} ${fmtRate(b[k])})` }); }
     for (const [pipe, title] of [[false, "Belts too slow for their producers or consumers"], [true, "Pipes too small for their producers and consumers"]]) {
       const worst = [...short.values()].filter(s => s.pipe === pipe).sort((a, b) => b.gap - a.gap);

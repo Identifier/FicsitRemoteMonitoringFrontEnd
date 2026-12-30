@@ -459,8 +459,8 @@ const Production = (() => {
       if (purity || base) html += popSection("Node") + (purity ? popRow("Purity", purity) : "") +
         (clock < 250 ? popRow("At 250% clock", perMin(out.max / clock * 250, out.name)) : "");
     } else {
-      if (m.outputs.length) html += popSection("Makes (now / max)") + m.outputs.map(o => popRow(`${icon(o.name, "icon sm")}${esc(o.name)}`, `${fmtRate(o.cur)} / ${perMin(o.max, o.name)}`)).join("");
-      if (m.inputs.length) html += popSection("Uses (now / max)") + m.inputs.map(i => popRow(`${icon(i.name, "icon sm")}${esc(i.name)}`, `${fmtRate(i.cur)} / ${perMin(i.max, i.name)}`)).join("");
+      if (m.outputs.length) html += popSection("Produces (now / max)") + m.outputs.map(o => popRow(`${icon(o.name, "icon sm")}${esc(o.name)}`, `${fmtRate(o.cur)} / ${perMin(o.max, o.name)}`)).join("");
+      if (m.inputs.length) html += popSection("Consumes (now / max)") + m.inputs.map(i => popRow(`${icon(i.name, "icon sm")}${esc(i.name)}`, `${fmtRate(i.cur)} / ${perMin(i.max, i.name)}`)).join("");
     }
     html += popSection("Machine") + popRow("Productivity", pct(m.eff)) + Pop.grid(m.circuitId) +
       popRow("Clock", `${pct(m.clock)}${m.shards ? ` <small>· ${m.shards} shard${m.shards > 1 ? "s" : ""}</small>` : ""}${m.sloops ? ` <small>· ${m.sloops} Somersloop${m.sloops > 1 ? "s" : ""}</small>` : ""}`) +

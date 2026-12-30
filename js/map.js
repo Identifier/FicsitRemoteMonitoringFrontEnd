@@ -326,9 +326,9 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
-    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can make ${fmtRate(seg.mk)} items/min`
+    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can produce ${fmtRate(seg.mk)} items/min`
       : `Bottleneck: ${fmtRate(seg.mk)} m³/min has to get through it, from the producers at one side to the consumers at the other`) : "") +
-    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can take ${fmtRate(seg.tk)} items/min`) : "") +
+    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can consume ${fmtRate(seg.tk)} items/min`) : "") +
     (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
@@ -361,8 +361,8 @@ const netShort = n => { const p = netSide(n, "prod"), both = netSide(n, "cons").
   return { now: both.filter(([c, m]) => c.v[0] - m.v[0] > Math.max(0.25 * m.v[0], 0.03 * c.v[1])), max: both.filter(([c, m]) => c.v[1] > m.v[1] * 1.001) }; };
 const shortNotes = n => { const s = netShort(n), per = v => `${fmtRate(v)}${n.kind === "belt" ? "" : " m³"}/min`;
   const who = c => Object.keys(n.cons).length > 1 ? `${esc(c.item)}: consumers` : "Consumers";   // which item, if it takes several
-  const l = [...s.now.map(([c, m]) => `${who(c)} take ${per(c.v[0])} now, producers make ${per(m.v[0])}`),
-             ...s.max.map(([c, m]) => `${who(c)} can take ${per(c.v[1])}, producers can make ${per(m.v[1])}`)];
+  const l = [...s.now.map(([c, m]) => `${who(c)} consume ${per(c.v[0])} now, producers produce ${per(m.v[0])}`),
+             ...s.max.map(([c, m]) => `${who(c)} can consume ${per(c.v[1])}, producers can produce ${per(m.v[1])}`)];
   return l.slice(0, 4).map(t => Pop.note("⚠ " + t, "warn-text")).join("") + (l.length > 4 ? Pop.note(`+${l.length - 4} more`) : "") +
     (l.length && n.from?.length ? Pop.note(`the rest comes ${netEnds(n, "prod", true)}`) : ""); };
 // a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
