@@ -291,9 +291,9 @@ const Vehicles = (() => {
     const raw = says === "Cannot Unload" || own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const guest = here[0] && news(here[0].error) < news(raw) ? here[0].error : "";
-    const text = guest !== "Cannot Unload" && raw !== "Not Enough Fuel" && lonePort(s) ? "Not Paired" :
+    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : guest !== "Cannot Unload" && raw !== "Not Enough Fuel" && lonePort(s) ? "Not Paired" :
       guest ? "Visitor " + guest : ["Idle", "No Drone", "Not Enough Fuel"].includes(raw) ? raw : "Home Drone " + raw;
-    return { text, st: text === "Not Paired" ? "serious" : DRONE_STATUS[guest || raw] || "stopped", here, own };
+    return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : DRONE_STATUS[guest || raw] || "stopped", here, own };
   }
   // its cards name the visiting drones (but the one its red line names) and tell what the port's own drone is doing and where
   function portDrones(s, { here, own }) {
@@ -750,8 +750,8 @@ const Vehicles = (() => {
   function stationPopHtml({ kind, s }, list) {
     const docked = dockedAt(s, list), dockRow = docked.length ? Pop.row("Vehicles here", docked.map(v => `${esc(v.type)} ${esc(shortId(v.id))}`).join(", ")) : "";
     if (kind === "truck") {
-      const mode = s.LoadMode || "Idle", swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
-      return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
+      const mode = Pop.powerWhy(s.PowerInfo) ? "No power" : s.LoadMode || "Idle", swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
+      return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "No power" ? "error" : mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
         Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
         ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Fuel for trucks") + Pop.items(s.FuelInventory) +
