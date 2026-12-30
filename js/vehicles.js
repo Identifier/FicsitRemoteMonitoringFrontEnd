@@ -277,13 +277,16 @@ const Vehicles = (() => {
 
   // A drone port's status is the port's: what the game shows on it, which follows its own drone (En Route, Unloading,
   // No Drone ...), or what another port's drone is doing at this one when that's the bigger news. Never Cannot Unload: that's
-  // a drone's trouble, shown on the drone; the port is only full, Idle as any station with nothing to do. A visitor only
-  // counts while its home port still says what it said when the drone was made (the drones aren't fetched on every tab).
+  // a drone's trouble, shown on the drone; the port is only full, Idle as any station with nothing to do. And what its own
+  // drone is doing (Docking, Loading ...) only while the drone is here: at its other port that's the other port's news, and
+  // this one is Idle. A drone only counts while its home port still says what it said when the drone was made (the drones
+  // aren't fetched on every tab).
   const PORT_NEWS = ["Not Enough Fuel", "Unloading", "Loading", "Docking", "Taking Off", "En Route", "Cannot Unload"];   // biggest first
   function portState(s) {
-    const raw = s.DroneStatus || "No Drone", news = t => PORT_NEWS.indexOf(t) + 1 || 99;
-    const here = [...droneSeen.values()].filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && atStation(v, s) && nearestStation(v).s === s &&
-      v.error === dronePorts.find(p => p.Name === v.home)?.DroneStatus).sort((a, b) => news(a.error) - news(b.error));
+    const says = s.DroneStatus || "No Drone", news = t => PORT_NEWS.indexOf(t) + 1 || 99, at = v => atStation(v, s) && nearestStation(v).s === s;
+    const seen = [...droneSeen.values()].filter(v => v.error === dronePorts.find(p => p.Name === v.home)?.DroneStatus), own = seen.find(v => v.home === s.Name);
+    const raw = own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
+    const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const top = here[0] && news(here[0].error) < news(raw) ? here[0].error : raw, text = top === "Cannot Unload" ? "Idle" : top;
     return { text, st: DRONE_STATUS[text] || "stopped", here };
   }
