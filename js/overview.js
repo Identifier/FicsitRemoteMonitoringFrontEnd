@@ -52,9 +52,9 @@ const Overview = (() => {
       const s = key && h.groups[key];
       chart.update(s ? { t: h.t, interval: h.interval, series: [
         // the same four lines as the Power tab (and the in-game power graph)
-        { key: "cap", name: "Capacity", color: "var(--s3)", values: s.cap },
-        { key: "prod", name: "Production", color: "var(--s1)", values: s.prod },
-        { key: "cons", name: "Consumption", color: "var(--s2)", values: s.cons, area: true },
+        { key: "cap", name: "Capacity", color: "var(--s2)", values: s.cap },
+        { key: "prod", name: "Production", color: "var(--produce)", values: s.prod },
+        { key: "cons", name: "Consumption", color: "var(--consume)", values: s.cons, area: true },
         { key: "max", name: "Max consumption", color: "var(--s4)", values: s.max, dash: true },
       ] } : null);
     } catch {}
