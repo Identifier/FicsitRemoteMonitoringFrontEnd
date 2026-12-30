@@ -1473,8 +1473,9 @@ class MapView {
     ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.beginPath();
     for (let i = 0; i < n; i++) { ctx.moveTo(s.x + rad * Math.cos(i * a), s.y + rad * Math.sin(i * a)); ctx.arc(s.x, s.y, rad, i * a, (i + (fol ? 0.6 : 1)) * a); }
     ctx.stroke(); ctx.globalAlpha = 1;
-    // for the arrows on the edge (not what's ringed in a colour of its own: that goes with the selection; nor what's followed: it's in the middle)
-    if (ctx.strokeStyle === "#fa9549" && !fol) this.rung.push({ x: s.x, y: s.y, sel: id != null && this.picked?.id === id ? 2 : !!sel, label });
+    // for the arrows on the edge (what's ringed in a colour of its own goes with the selection: only while it's the one hovered; not what's followed: it's in the middle)
+    const own = ctx.strokeStyle !== "#fa9549";
+    if (!fol && (!own || id != null && id === this.hoverId)) this.rung.push({ x: s.x, y: s.y, sel: own ? false : id != null && this.picked?.id === id ? 2 : !!sel, label });
   }
   // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
   // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
