@@ -337,7 +337,7 @@ const Production = (() => {
     const it = items.get(selected);
     $("pDetailTitle").innerHTML = selected ? `${icon(selected)}<span>${esc(selected)}</span>` : "Item details";
     $("pDetailTitle").closest(".p-detail").classList.toggle("none", !selected);   // nothing picked: a one-line strip, the tables get the room
-    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${selected ? `No machine makes or uses ${esc(selected)} right now.` : "Click an item in the Items table to see where it's made and used, and to highlight those machines."}</p>${selected ? recipeList(selected) : ""}`; return; }
+    if (!it) { $("pDetailBody").innerHTML = `<p class="muted">${selected ? `No machine produces or consumes ${esc(selected)} right now.` : "Click an item in the Items table to see where it's produced and consumed, and to highlight those machines."}</p>${selected ? recipeList(selected) : ""}`; return; }
     const u = unitOf(it.name);
     const lines = (g, verb) => {
       const rows = [...g.values()].sort((a, b) => b.cur - a.cur);
@@ -350,7 +350,7 @@ const Production = (() => {
         <div><span class="muted">Consuming</span><b>${fmtRate(it.cons)}</b> <span class="muted">${u}</span></div>
         <div><span class="muted">Net</span><b>${netCell(it)}</b> <span class="muted">${u}</span></div>
         <div><span class="muted">Capacity</span><b>${fmtRate(it.maxProd)}</b> <span class="muted">${u}</span></div></div>
-      <div class="detail-lists"><div><h3>Made by</h3>${lines(it.producers, "makes")}</div><div><h3>Used by</h3>${lines(it.consumers, "uses")}</div></div>
+      <div class="detail-lists"><div><h3>Produced by</h3>${lines(it.producers, "produces")}</div><div><h3>Consumed by</h3>${lines(it.consumers, "consumes")}</div></div>
       ${recipeList(it.name)}`;
   }
 
@@ -366,7 +366,7 @@ const Production = (() => {
     $("pClear").disabled = !(machineTable.hasFilters() || selected || selMachine);
     const mk = vm.filter(m => relation(m) === "make").length, us = vm.filter(m => relation(m) === "use").length;
     $("pMachCount").textContent = `${vm.length} of ${machines.length}`;
-    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} make · <span class="key use"></span>${us} use ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
+    $("pFocus").innerHTML = selected ? `<span class="key make"></span>${mk} produce · <span class="key use"></span>${us} consume ${icon(selected, "icon sm")}<b>${esc(selected)}</b>
       <span class="muted">— marked in this table and ringed on the map</span> <button class="b" id="pUnfocus">Clear highlight</button>` : "";
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
@@ -508,11 +508,11 @@ const Production = (() => {
       { key: "cons", label: "Consuming", minW: 100, title: "Consumed per minute right now, by machines and generators (fuel, water)", num: true, val: r => r.cons, cell: r => rateCell(r.cons, r.name) },
       { key: "net", label: "Net", minW: 58,
         filter: { value: r => r.net < -Math.max(0.01, r.prod * 0.015) ? "Shortfall" : r.net > Math.max(0.01, r.prod * 0.015) ? "Surplus" : "Balanced", noun: "",
-                  all: () => ["Shortfall", "Balanced", "Surplus"].map(value => ({ value })) }, title: "Producing − consuming, per minute (red = used faster than made)", num: true, val: r => r.net, cell: netCell },
-      { key: "cap", label: "Capacity", minW: 86, title: "What the machines making it could produce per minute at 100% productivity; underneath, how much of that is in use", num: true,
+                  all: () => ["Shortfall", "Balanced", "Surplus"].map(value => ({ value })) }, title: "Producing − consuming, per minute (red = consumed faster than produced)", num: true, val: r => r.net, cell: netCell },
+      { key: "cap", label: "Capacity", minW: 86, title: "What the machines producing it could produce per minute at 100% productivity; underneath, how much of that is in use", num: true,
         val: r => r.maxProd, cell: r => r.maxProd ? `${rateCell(r.maxProd, r.name)}<br><span class="muted sub">${pct(r.prod / r.maxProd * 100)} in use</span>` : `<span class="muted">–</span>` },
-      { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made" }, { value: "Not made" }] }, title: "Number of machines making it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
-      { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used" }, { value: "Not used" }] }, title: "Number of machines and generators using it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
+      { key: "np", label: "Producers", minW: 90, filter: { value: r => count(r.producers) ? "Made" : "Not made", noun: "", all: () => [{ value: "Made", label: "Produced" }, { value: "Not made", label: "Not produced" }] }, title: "Number of machines producing it", num: true, val: r => count(r.producers), cell: r => count(r.producers) || `<span class="muted">0</span>` },
+      { key: "nc", label: "Consumers", minW: 94, filter: { value: r => count(r.consumers) ? "Used" : "Not used", noun: "", all: () => [{ value: "Used", label: "Consumed" }, { value: "Not used", label: "Not consumed" }] }, title: "Number of machines and generators consuming it", num: true, val: r => count(r.consumers), cell: r => count(r.consumers) || `<span class="muted">0</span>` },
     ], { sortKey: "prod", dir: -1, storeKey: "pt.itemSort", onFilter: () => render(), key: r => r.name, isSel: r => r.name === selected, rowAttrs: r => `data-item="${esc(r.name)}" class="${r.name === selected ? "sel" : ""}"` });
 
     machineTable = new DataTable($("pMachines"), [
