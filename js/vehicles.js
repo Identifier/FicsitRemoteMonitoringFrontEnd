@@ -320,7 +320,8 @@ const Vehicles = (() => {
       here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
       (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
-  const truckBusy = s => s.LoadMode || "Idle";   // what a truck station is doing: Transferring or Idle
+  // what a truck station is doing, Transferring or Idle: FRM's LoadMode says that for now, IsTransferring once it's there (see stationRows)
+  const truckBusy = s => typeof s.IsTransferring === "boolean" ? (s.IsTransferring ? "Transferring" : "Idle") : s.LoadMode || "Idle";
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
@@ -331,8 +332,8 @@ const Vehicles = (() => {
     const port = kind === "drone" && portState(s), status = Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? truckBusy(s) : port ? port.text : busy || "Idle";
     // Its two settings, null where there's none or FRM doesn't report it yet. Both show up by themselves once FRM does:
     //  - mode, whether it loads or unloads. A truck station's LoadMode only says Transferring or Idle for now:
-    //    https://github.com/porisius/FicsitRemoteMonitoring/issues/344 (should a separate field say whether it's transferring,
-    //    as asked there, truckBusy() has to read that one)
+    //    https://github.com/porisius/FicsitRemoteMonitoring/issues/344 asks for LoadMode to say Loading or Unloading and for a
+    //    separate IsTransferring, which truckBusy() reads as soon as it's sent
     //  - replace, a truck station's Replace Differing Fuel. FRM doesn't send it yet; ForceVehicleFuelType is the name asked
     //    for in https://github.com/porisius/FicsitRemoteMonitoring/issues/343 (here and in fuelSwap(), should it get another)
     const modes = kind === "truck" ? [s.LoadMode] : kind === "train" ? (s.CargoInventory || []).map(p => p.LoadingMode) : [];

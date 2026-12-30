@@ -88,7 +88,7 @@ const playerLayer = () => ({ key: "players", group: "People", label: "Players", 
 // Every map can show everything (one Layers menu with every kind of thing); each kind comes from a shared source that
 // fetches only while it's needed: a tab that uses its data is open (src.need() from that tab), or a map on the open
 // tab has one of its layers switched on (see every() in poll.js). Switching a layer on fetches it at once.
-const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && src.owns(l.key)));
+const wanted = src => src.tabs.has(activeTab) || [...src.maps].some(mv => mv.tab === activeTab && mv.layers.some(l => l.on && !l.own && !l.always && src.owns(l.key)));   // (always: see logisticsLayers; it shows nothing on its own)
 // start a source's timer (if it isn't running) and fetch now if it's wanted and has nothing yet
 function runSource(src, ms) {
   if (!src.timer) src.timer = every(() => src.poll(), ms, () => wanted(src), true);
@@ -161,17 +161,18 @@ function playerTip(p) {
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
 const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
-const logisticsLayers = keep => [
+// (always: a layer that's on to start with on every map. The bottlenecks' dashes go on the tiers that show, on(key), so they come with the belts and pipes wherever those are switched on)
+const logisticsLayers = (keep, on) => [
   ...[1, 2, 3, 4, 5, 6].map(t => ({ key: "belt" + t, group: "Belts", label: `Mk.${t} belts`, swatch: `background:${BELT_COLOR[t]}`,
     count: () => Logistics.belts.filter(b => b.t === t && keep(b)).length })),
   { key: "lifts", group: "Belts", label: "Conveyor lifts", swatch: `background:${BELT_COLOR[4]};height:10px;width:10px;border-radius:2px;outline:1px solid #0d1013`,
     count: () => Logistics.lifts.filter(keep).length },
-  { key: "beltbn", group: "Belts", label: "Bottlenecks", swatch: BN_SWATCH, count: () => [...Logistics.belts, ...Logistics.lifts].filter(b => b.bn && keep(b)).length },
+  { key: "beltbn", group: "Belts", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.belts.filter(b => b.bn && keep(b) && on("belt" + b.t)).length + Logistics.lifts.filter(b => b.bn && keep(b) && on("lifts")).length },
   ...[1, 2].map(t => ({ key: "pipe" + t, group: "Pipes", label: `Mk.${t} pipes`,
     swatch: `background:linear-gradient(${PIPE_COLOR[t]} 0 30%, #0d1013 30% 70%, ${PIPE_COLOR[t]} 70%);height:6px`,
     count: () => Logistics.pipes.filter(b => b.t === t && keep(b)).length })),
   { key: "pumps", group: "Pipes", label: "Pumps & valves", color: PIPE_COLOR[1], shape: "pump", size: 4.5 },
-  { key: "pipebn", group: "Pipes", label: "Bottlenecks", swatch: BN_SWATCH, count: () => Logistics.pipes.filter(b => b.bn && keep(b)).length },
+  { key: "pipebn", group: "Pipes", label: "Bottlenecks", swatch: BN_SWATCH, always: true, count: () => Logistics.pipes.filter(b => b.bn && keep(b) && on("pipe" + b.t)).length },
   { key: "headlift", group: "Pipes", label: "Head lift problems", color: "var(--bad)", shape: "alert", size: 6, top: true,
     title: "Pipes higher than their pump, extractor or machine can push the fluid (they stay empty or flow slowly) and pumps working past their head lift" },
 ];
@@ -948,9 +949,9 @@ class MapView {
     for (const l of opts.layers) l.own = true;   // the tab's own layers: on as they say
     this.ownKeys = new Set(opts.layers.map(l => l.key));
     const shared = [...FACTORY_LAYERS(), { key: "veh", group: "Transport", label: "Vehicles", color: "#5fcf80", size: 5, shape: "arrow", legend: "vehicles", glide: 3000 }, ...Vehicles.networkLayers(),
-                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
+                    ...powerLayers(opts.powerNet), ...logisticsLayers(opts.logistics, k => this.layers.find(l => l.key === k)?.on), ...storageLayers(opts.storage), ...RESOURCE_LAYERS(),
                     ...hypertubeLayers(opts.hypertubes), ...caveLayers(), playerLayer()].filter(l => !this.ownKeys.has(l.key) && !replaces.has(l.key));
-    for (const l of shared) l.on = l.key === "players" || !!inOn(l);   // shared: off unless this tab is about them (players always on)
+    for (const l of shared) l.on = l.key === "players" || !!l.always || !!inOn(l);   // shared: off unless this tab is about them (players always on)
     this.layers = [...opts.layers, ...shared];
     this.points = {}; this.hoverId = null; this.fitted = false;
     this.tab = el.closest("main.tab")?.id.replace(/^tab-/, ""); MapView.all.push(this);
@@ -1527,8 +1528,9 @@ class MapView {
     ctx.strokeStyle = cssColor(color || "#fa9549"); ctx.lineWidth = 2.5; ctx.globalAlpha = sel || fol ? 1 : 0.5; ctx.beginPath();
     for (let i = 0; i < n; i++) { ctx.moveTo(s.x + rad * Math.cos(i * a), s.y + rad * Math.sin(i * a)); ctx.arc(s.x, s.y, rad, i * a, (i + (fol ? 0.6 : 1)) * a); }
     ctx.stroke(); ctx.globalAlpha = 1;
-    // for the arrows on the edge (not what's ringed in a colour of its own: that goes with the selection; nor what's followed: it's in the middle)
-    if (ctx.strokeStyle === "#fa9549" && !fol) this.rung.push({ x: s.x, y: s.y, sel: id != null && this.picked?.id === id ? 2 : !!sel, label });
+    // for the arrows on the edge (what's ringed in a colour of its own goes with the selection: only while it's the one hovered; not what's followed: it's in the middle)
+    const own = ctx.strokeStyle !== "#fa9549";
+    if (!fol && (!own || id != null && id === this.hoverId)) this.rung.push({ x: s.x, y: s.y, sel: own ? false : id != null && this.picked?.id === id ? 2 : !!sel, label });
   }
   // What's hovered or selected but out of view: an arrow on the edge of the map points to where it is (the nearest of it, if
   // it's several things) with its name beside it, faint or strong like its ring. None while any of it is in view. A click on
