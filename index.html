@@ -781,9 +781,10 @@ function hoverPop(e, show = true) {
 }
 document.addEventListener("mousemove", e => hoverPop(popAt = e));
 document.addEventListener("mouseover", e => hoverPop(e, false));   // (what's redrawn under a mouse that stays put)
-// while the mouse rests on it the card keeps up with what it's about; scrolling puts it away until the mouse moves again
+// while the mouse rests on it the card keeps up with what it's about; scrolling puts it away until the mouse moves again,
+// and so does a finger (a tap's own mouse events come after it, so a tapped hint still shows)
 every(() => { const el = document.elementFromPoint(popAt.clientX, popAt.clientY); if (el) hoverPop({ target: el, clientX: popAt.clientX, clientY: popAt.clientY }); }, 1000, () => cargoPop.dataset.clip);
-addEventListener("wheel", () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });
+for (const t of ["wheel", "touchstart"]) addEventListener(t, () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });
 
 // ---- expand any panel to full screen ------------------------------------------------
 // Every panel gets a button in its top-right corner that makes it fill the
