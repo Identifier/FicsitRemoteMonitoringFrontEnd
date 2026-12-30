@@ -136,12 +136,15 @@
   .muted { color: var(--muted); }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
   .s-moving { background: #5fcf8022; color: var(--ok); }
-  .s-docking { background: #5fa8ef22; color: var(--info); }
+  .s-docking, .s-full { background: #5fa8ef22; color: var(--info); }
   .s-stopped { background: #8c94a122; color: var(--muted); }
   .s-driven { background: #c39cf722; color: var(--driven); }
   .s-error { background: #ef5f5f22; color: var(--bad); }
+  .s-serious { background: #ec835a22; color: var(--serious); }
   #tab-vehicles td { line-height: 1.35; } #tab-vehicles .fixed td { white-space: normal; } #tab-vehicles .fixed td .with-icon, #tab-vehicles .fixed td.cargo { white-space: nowrap; }
   .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  #tab-vehicles .fixed td .with-icon .clamp { white-space: normal; }   /* a station's fuel: its name may take two lines */
+  #tab-vehicles .card-head .hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* and how many there are: never a second line */
   .type { display: inline-flex; align-items: center; gap: 7px; }
   .vimg { width: 28px; height: 28px; object-fit: contain; margin: -6px 0; flex: none; }
   .popover .vimg { width: 24px; height: 24px; margin: -4px 0; }
@@ -244,6 +247,7 @@
   .icon { width: 24px; height: 24px; object-fit: contain; flex: none; vertical-align: middle; }
   .icon.sm { width: 18px; height: 18px; }
   .with-icon { display: inline-flex; align-items: center; gap: 8px; }
+  .with-icon.cut { display: flex; } .with-icon.cut > span { flex: 1 1 0; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; text-align: left; }   /* a name shows as far as it fits */
   h2.with-icon { display: flex; } h2.with-icon .icon { width: 28px; height: 28px; }
   .sub { font-size: 11px; }
   .u { font-size: 11px; }
@@ -257,9 +261,12 @@
   table.dt tr.filter-row th { position: sticky; top: var(--head1); z-index: 2; cursor: default; text-transform: none; letter-spacing: 0; }
   table.dt .f-multi .sw, table.dt td .sw, .popover .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
+  /* Safari gives any text cut with "…" a tooltip of its own, on top of the card that says it in full. Not when a block comes after the text */
+  table.dt.fixed td::after, tr.sort-row th::after, .with-icon.cut > span::after, .kvrow > span::after, .step span::after, #tab-vehicles .card-head .hint::after,
+  .g-world #pgNodeFilter:not(:has(.b))::after, .g-world #pgNodeFilter b::after { content: ""; display: block; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
   /* rows related to the clicked item: blue edge = makes it, orange = uses it */
-  table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }
+  table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rel: linked to the selected row */
   table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
   .focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
   .focus-bar:empty { display: none; }
@@ -272,6 +279,8 @@
   table.dt .io .icon.sm { margin: 0 2px 0 4px; }
   table.dt .stuck { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
   table.dt .stuck .icon.sm { margin: 0 2px 0 0; vertical-align: -3px; }
+  .lg-nets tr.sort-row th { white-space: pre-line; line-height: 1.1; padding-top: 2px; padding-bottom: 2px; } .lg-nets .f-multi { min-width: 0; }   /* a header may be two lines, so a column of small numbers can be narrow */
+  .lg-nets td > .icon.sm { margin: -3px 5px -3px 0; vertical-align: -3px; }   /* a building's icon before its line: no taller a line for it */
 
   /* table + map side by side (map below on narrow screens) */
   .split { display: grid; grid-template-columns: 1fr; gap: 12px; }
@@ -824,19 +833,35 @@ function showPopAt(html, x, y) {
   cargoPop.style.top = (y + 18 + r.height > innerHeight ? Math.max(8, y - r.height - 10) : y + 18) + "px";
 }
 
-// ---- cut-off text ------------------------------------------------------------------
-// Any text shortened with "…" (table cells and headers, bar labels, tiles, phase names) shows in full on hover.
-// The Production machine rows have their own richer hover popup, so they're skipped.
+// ---- hover popups ------------------------------------------------------------------
+// What's under the mouse says more in a popup card like the maps', not in the browser's slow, plain tooltip:
+//  - a table column: what its header means (title), or more about a cell (tip(row, td) -> html)
+//  - anything with data-tip="…" or title="…": its lines, a tile's under its label
+//  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
+// The Production machine rows and the maps have their own richer hover popups, so they're skipped.
 const CLIPPABLE = ".clamp, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
-document.addEventListener("mousemove", e => {
-  if (e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
-  const el = e.target.closest(CLIPPABLE);
-  const clipped = el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-  if (clipped && el.textContent.trim()) {
-    const html = `<div class="row"><span>${esc(el.textContent.replace(/\s+/g, " ").trim())}</span></div>`;
-    cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY);
-  } else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
-});
+let popAt = null;   // where the mouse last moved
+function hoverPop(e, show = true) {
+  for (let t = e.target; (t = t.closest("[title]"));) {   // a title becomes a data-tip, so the browser's own tooltip never joins a card (the richer ones neither)
+    if (!t.textContent.trim()) t.ariaLabel ||= t.title;   // (a button that's only an icon keeps its name)
+    t.dataset.tip = t.title; t.removeAttribute("title");
+  }
+  if (!show || e.target.closest("#pMachines tbody, canvas, .popover, .cargo-pop")) return;
+  const el = e.target.closest(CLIPPABLE), own = e.target.closest("[data-tip]"), tip = own?.dataset.tip, label = tip && own.querySelector(".t-label");
+  const cell = !e.target.closest(".rz") && e.target.closest("table.dt td, tr.sort-row th"), col = cell && cell.closest("table").dt?.cols[cell.cellIndex];
+  const html = !e.buttons && (   // (not while something is dragged)
+    col && (cell.tagName === "TH" ? col.title && Pop.head(col.label) + Pop.note(esc(col.title), "") : cell.parentNode.row && col.tip?.(cell.parentNode.row, cell)) ||
+    tip && (label ? Pop.head(label.textContent.trim()) : "") + tip.split("\n").map(l => Pop.note(esc(l), l[0] !== "⚠" ? "" : own.classList.contains("bad") ? "bad-text" : "warn-text")).join("") ||
+    el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) && el.textContent.trim() && Pop.note(esc(el.textContent.replace(/\s+/g, " ").trim()), ""));
+  if (html) { cargoPop.dataset.clip = "1"; showPopAt(html, e.clientX, e.clientY); }
+  else if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); }
+}
+document.addEventListener("mousemove", e => hoverPop(popAt = e));
+document.addEventListener("mouseover", e => hoverPop(e, false));   // (what's redrawn under a mouse that stays put)
+// while the mouse rests on it the card keeps up with what it's about; scrolling puts it away until the mouse moves again,
+// and so does a finger (a tap's own mouse events come after it, so a tapped hint still shows)
+every(() => { const el = document.elementFromPoint(popAt.clientX, popAt.clientY); if (el) hoverPop({ target: el, clientX: popAt.clientX, clientY: popAt.clientY }); }, 1000, () => cargoPop.dataset.clip);
+for (const t of ["wheel", "touchstart"]) addEventListener(t, () => { if (cargoPop.dataset.clip) { cargoPop.dataset.clip = ""; hideCargoPop(); } }, { passive: true, capture: true });
 
 // ---- expand any panel to full screen ------------------------------------------------
 // Every panel gets a button in its top-right corner that makes it fill the

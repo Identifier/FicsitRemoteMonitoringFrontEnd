@@ -27,7 +27,7 @@ function settleWidths(ws, avail, dragIndex = -1) {
 // Segmented control (one choice per group, like radio buttons). opts = [{ v, label, n?, dot?, title? }];
 // each button carries data-g=group and data-v=value for the tab's click handler.
 const segControl = (group, opts, isOn) => `<div class="seg" role="radiogroup">${opts.map(o =>
-  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` title="${esc(o.title)}"` : ""}>` +
+  `<button role="radio" aria-checked="${isOn(o)}" class="${isOn(o) ? "on" : ""}" data-g="${group}" data-v="${esc(o.v)}"${o.title ? ` data-tip="${esc(o.title)}"` : ""}>` +
   `${o.dot ? `<i class="sw" style="background:${o.dot}"></i>` : ""}${o.label}${o.n != null ? ` <span class="n">${typeof o.n === "number" ? fmtNum(o.n) : o.n}</span>` : ""}</button>`).join("")}</div>`;
 
 // Bring a table row into view inside its scrolling box, centred. (scrollIntoView "nearest" can leave the row
@@ -126,7 +126,7 @@ function setSeg(el, html) {
     const o = old[i];
     if (o.className !== b.className) o.className = b.className;
     o.setAttribute("aria-checked", b.getAttribute("aria-checked"));
-    if (o.title !== b.title) o.title = b.title;
+    if (o.dataset.tip !== b.dataset.tip) o.dataset.tip = b.dataset.tip || "";
     if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML;
   });
 }
@@ -340,13 +340,16 @@ function hbars(el, rows, { color = "var(--s1)", capColor = "var(--s1-dim)" } = {
 
 // ---- shared small helpers for the new tabs ----------------------------------------------------
 const iconSlug = name => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const WARN = `<b class="warn-text">⚠</b>`;   // the mark on what needs a look
 const icon = (name, cls = "icon") => name ? `<img class="${cls}" src="/img/icons/${iconSlug(name)}.png?v=2" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : "";
 const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
-//           filter? }] — a filter row under the headers:
+//           tip?(row) -> html, hide?(rows) -> bool, filter? }] — title and tip show in the hover popup, over the header
+// and over a cell; a column with hide() is left out while that's true (one the game doesn't report yet, say).
+// A filter row under the headers:
 //   filter: { text: row => string, placeholder? }                         search box (all words must match)
 //   filter: { value: row => string | string[], all?: () => [{ value, label?, group? }], label?: value => html, noun? }
 //           multi-select dropdown; `all` lists every possible value (ones no row has are greyed out), otherwise the
@@ -363,7 +366,7 @@ const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, M
 // when a refresh moves rows around it. highlight(pred) lights rows up (hovering the map) until the next call.
 class DataTable {
   constructor(el, cols, { sortKey, dir = 1, rowAttrs = () => "", empty = "Nothing to show.", storeKey, onFilter, virtual = false, key = r => r.id, isSel = () => false } = {}) {
-    Object.assign(this, { el, cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
+    Object.assign(this, { el, cols, all: cols, rowAttrs, empty, storeKey, onFilter, virtual, key, isSel });
     if (virtual) el.addEventListener("scroll", () => {
       if (!this.vRaf) this.vRaf = requestAnimationFrame(() => { this.vRaf = 0; this.renderWindow(false); });
     }, { passive: true });
@@ -373,7 +376,7 @@ class DataTable {
     this.widths = load(storeKey && storeKey + ".w") || {};
     this.auto = {}; this.measured = false; this.justResized = false;
     el.innerHTML = `<table class="dt"><colgroup></colgroup><thead><tr class="sort-row"></tr></thead><tbody></tbody></table>`;
-    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup");
+    this.table = el.querySelector("table"); this.colgroup = el.querySelector("colgroup"); this.table.dt = this;
     this.head = el.querySelector("thead tr"); this.body = el.querySelector("tbody");
     this.f = load(storeKey && storeKey + ".f") || {};   // column filters: key -> text or [values]
     if (cols.some(c => c.filter)) this.buildFilters();
@@ -497,12 +500,17 @@ class DataTable {
   }
   render(rows, hold = true) {   // hold: keep the selected row where it is on screen (not when sorting or filtering)
     this.rows = rows;
+    const cols = this.all.filter(c => !c.hide?.(rows));
+    if (cols.length !== this.cols.length) {   // a column came or went
+      this.cols = cols; this.measured = false;
+      [...this.filterRow?.children || []].forEach((th, i) => { th.hidden = !cols.includes(this.all[i]); });
+    }
     // not on screen (its tab isn't shown): it keeps what it shows, and its place, until it is again (see the ResizeObserver)
     if (this.sorted && !this.el.getClientRects().length) return void (this.late = hold ? this.late || 1 : 2);
     this.late = 0;
     const was = hold && [...this.body.children].find(tr => tr.row && this.isSel(tr.row) && this.inView(tr));
     const heldAt = was && was.offsetTop - this.el.scrollTop, heldKey = was && this.key(was.row);
-    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}" title="${esc(c.title ? `${c.label}: ${c.title}` : c.label)}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
+    const headHtml = this.cols.map(c => `<th data-key="${c.key}" class="${c.num ? "num" : ""}${this.sort.key === c.key ? " sorted" : ""}">${c.label}${this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}<span class="rz" data-rz="${c.key}" title="Drag to resize · double-click to fit"></span></th>`).join("");
     if (this.headHtml !== headHtml) { this.head.innerHTML = headHtml; this.headHtml = headHtml; }   // only when it changes: a rebuilt header swallows sort clicks
     const col = this.cols.find(c => c.key === this.sort.key) || this.cols[0];
     const sorted = rows.filter(r => this.passes(r)).sort((a, b) => {
