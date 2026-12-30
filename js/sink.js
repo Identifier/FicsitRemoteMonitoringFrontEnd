@@ -143,7 +143,7 @@ const SinkTab = (() => {
     $("skSinkClear").disabled = !sinkTable.hasFilters();
     const avg = Sink.avg(s);
     $("skNote").innerHTML = tot && avg != null ? `The machines feeding the sinks produce up to <b>${Sink.k(tot)}</b> points/min${selRow ? " for this sink" : ""}; ${selRow ? "all sinks together" : "the sinks"} actually take in <b>${Sink.k(avg)}</b>/min (10-minute average). ` +
-      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't use.` : "";
+      `The difference goes elsewhere at splitters (marked ≤) — a sink on an overflow only gets what the rest of the factory doesn't consume.` : "";
   }
 
   function placeSinks() {
