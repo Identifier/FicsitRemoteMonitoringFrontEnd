@@ -685,7 +685,7 @@ const VehSrc = {
   },
   push(mv) {
     mv.setShared("veh", this.list.filter(v => v.loc).map(v => ({ id: v.id, x: v.loc.x, y: v.loc.y, z: v.loc.z, rot: v.rot, color: VEH_COLOR[v.status], st: v.status, tab: "vehicles",
-      label: `${v.type} ${shortId(v.id)} · ${Vehicles.STATUS_LABEL[v.status]}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
+      label: `${v.type} ${shortId(v.id)} · ${Vehicles.statusLabel(v)}${v.nextStop ? " → " + v.nextStop : ""}`, tip: () => Vehicles.vehiclePop(this.list.find(x => x.id === v.id) || v) })));
   },
 };
 // Resource nodes and collectibles on any map (the Progression tab draws its own, with its resource picker)

@@ -21,6 +21,7 @@ const Vehicles = (() => {
 
   const STATUS = ["moving", "docking", "full", "stopped", "driven", "error"];
   const STATUS_LABEL = { error: "Error", driven: "Driven", moving: "Moving", docking: "Docking", full: "Output full", stopped: "Stopped" };
+  const statusLabel = v => v.hovering ? "Hovering" : STATUS_LABEL[v.status];   // a drone that's stopped in the air
   const STATUS_ORDER = { error: 0, driven: 1, moving: 2, docking: 3, full: 4, stopped: 5 };
   const STATUS_COLOR = { moving: "#5fcf80", docking: "#5fa8ef", full: "#5fa8ef", stopped: "#c5cad3", driven: "#c39cf7", error: "#ef5f5f" };
   // station squares use colors no vehicle status uses
@@ -110,8 +111,14 @@ const Vehicles = (() => {
   }
 
   // Drones: status comes from the home port; cargo needs the patched FRM (Inventory on getDrone)
-  // port states while the drone itself isn't flying (speed ~0); a flying drone is always "moving", and one that's En Route but
-  // standing still is "stopped", as a truck or a train waiting its turn is
+  // port states while the drone itself isn't flying (speed ~0); a flying drone is always "moving", as one that's En Route is,
+  // unless it's hovering: in the air but no further than 45 m from where it was 15 s ago. That's a drone waiting its turn above
+  // a port, where the game has them circle 20 m around it; FRM has no word for it. It's "stopped", as a waiting truck is.
+  // (A drone that lands or leaves is within 45 m of the top of its climb for some 8 s.)
+  const HOVER_MAX_CM = 4500, HOVER_MS = 15000, hoverAt = new Map();   // drone id -> where it was (and when) as it last got that far from there
+  // the port it hovers above: the one it's flying to if that's within those 45 m (ports can stand closer together), else the nearest
+  const hoverPort = v => { const near = s => Math.hypot(s.location.x - v.loc.x, s.location.y - v.loc.y) < HOVER_MAX_CM, n = nearestStation(v).s;
+    return dronePorts.find(s => s.Name === fixName(v.dest) && near(s)) || (n && near(n) ? n : null); };
   const DRONE_STATUS = { "En Route": "moving", "Taking Off": "docking", "Docking": "docking", "Docked": "stopped",
                          "Loading": "docking", "Unloading": "docking", "Not Enough Fuel": "error", "Cannot Unload": "error" };
   const droneSeen = new Map();   // drone id → the drone as last made here (on whichever tab), for the ports' visitors (portState)
@@ -121,16 +128,22 @@ const Vehicles = (() => {
     const port = dronePorts.find(p => p.Name === d.HomeStation);
     const portStatus = port?.DroneStatus || "";
     const speed = typeof d.FlyingSpeed === "number" ? d.FlyingSpeed : null;
-    const flying = speed > 1;
+    const flying = speed > 1, now = Date.now(), l = d.location;
+    const aloft = portStatus === "En Route" && (d.CurrentFlyingMode ? d.CurrentFlyingMode !== "None" : flying);   // "None": on a port's pad
+    let was = hoverAt.get(id);   // (forgotten once it's gone unseen for as long: it may have landed and left since)
+    if (!aloft) hoverAt.delete(id);
+    else if (!was || now - was.seen > HOVER_MS || Math.hypot(l.x - was.x, l.y - was.y, l.z - was.z) > HOVER_MAX_CM) hoverAt.set(id, was = { x: l.x, y: l.y, z: l.z, t: now });
+    if (aloft) was.seen = now;
+    const hovering = aloft && now - was.t >= HOVER_MS;
     // A drone that can't unload at its nearest home port isn't in trouble: the port has all it needs ("Output full", as a machine).
     const homeD = port?.location && d.location ? Math.hypot(d.location.x - port.location.x, d.location.y - port.location.y) : Infinity;
     const atHome = !flying && homeD < 2500 && nearestStation({ air: true, loc: d.location }).name === port.Name;
-    let status = portStatus === "Cannot Unload" && atHome ? "full" : DRONE_STATUS[portStatus] === "error" ? "error" : flying ? "moving" : portStatus !== "En Route" && DRONE_STATUS[portStatus] || "stopped";
+    let status = portStatus === "Cannot Unload" && atHome ? "full" : DRONE_STATUS[portStatus] === "error" ? "error" : hovering ? "stopped" : flying || aloft ? "moving" : portStatus === "En Route" ? "docking" : DRONE_STATUS[portStatus] || "stopped";
     const dest = d.CurrentDestination && d.CurrentDestination !== "No Destination" ? d.CurrentDestination : "";
     const stops = [d.HomeStation, d.HasPairedStation ? d.PairedStation : null].filter(Boolean);
     const inv = (d.Inventory || []).filter(i => i.Amount > 0);
     const v = {
-      id, type: "Drone", name: d.Name, status, error: portStatus, speed, home: d.HomeStation, dest,
+      id, type: "Drone", name: d.Name, status, hovering, error: portStatus, speed, home: d.HomeStation, dest,
       route: stops.map(s => ({ name: s, next: s === dest })), nextStop: dest,
       autopilot: true, driver: "",
       items: inv.map(i => itemOf(i.Name, i.Amount)),
@@ -240,9 +253,9 @@ const Vehicles = (() => {
       filter: { noun: "types", value: v => v.type, all: () => Object.keys(TYPES).map((t, ord) => ({ value: t, ord, label: typeImg(t) + t })) } },
     { key: "status", label: "Status", minW: 84, val: v => STATUS_ORDER[v.status],
       cell: v => {
-        const at = v.status === "docking" ? nearestStation(v) : null;   // the game already points "next stop" past a station while docking there
-        const where = at && at.name && at.dist < 60 ? ` <span class="muted small">at ${esc(at.name)}</span>` : "";
-        return `<span class="pill s-${v.status}">${v.status === "error" ? esc(v.error) : STATUS_LABEL[v.status]}</span>${where}`;
+        const at = v.status === "docking" ? nearestStation(v) : null, over = v.hovering && hoverPort(v);   // the game already points "next stop" past a station while docking there
+        const where = over ? ` <span class="muted small">above ${esc(over.Name)}</span>` : at && at.name && at.dist < 60 ? ` <span class="muted small">at ${esc(at.name)}</span>` : "";
+        return `<span class="pill s-${v.status}">${v.status === "error" ? esc(v.error) : statusLabel(v)}</span>${where}`;
       },
       filter: { noun: "statuses", value: v => v.status, all: () => STATUS.map((s, ord) => ({ value: s, ord, label: `<span style="color:${STATUS_COLOR[s]}">●</span> ${STATUS_LABEL[s]}` })) } },
     { key: "speed", label: "km/h", title: "Speed (km/h)", num: true, minW: 58, val: v => v.speed ?? -1,
@@ -292,18 +305,20 @@ const Vehicles = (() => {
     const raw = own?.status === "full" ? STATUS_LABEL.full : says === "Cannot Unload" || own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const guest = here[0] && news(here[0].error) < news(raw) ? here[0].error : "";
-    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : DRONE_STATUS[guest || raw] !== "error" && lonePort(s) ? "Not Paired" :
-      guest ? "Visitor " + guest : ["Idle", "No Drone", "Not Enough Fuel", STATUS_LABEL.full].includes(raw) ? raw : "Home Drone " + raw;
-    return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : DRONE_STATUS[guest || raw] || (text === STATUS_LABEL.full ? "full" : "stopped"), here, own };
+    const mine = ["Idle", "No Drone", "Not Enough Fuel", STATUS_LABEL.full].includes(raw) ? raw : "Home Drone " + raw, st = t => DRONE_STATUS[t] || (t === STATUS_LABEL.full ? "full" : "stopped");
+    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : DRONE_STATUS[guest || raw] !== "error" && lonePort(s) ? "Not Paired" : guest ? "Visitor " + guest : mine;
+    const waiting = seen.filter(v => v.hovering && v.home !== s.Name && hoverPort(v) === s);   // above it, for their turn
+    // port: its own status, whatever a visitor is doing and whether or not it's powered and paired
+    return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : st(guest || raw), port: { text: mine, st: st(raw) }, here, waiting, own };
   }
-  // its cards name the visiting drones (but the one its red line names) and tell what the port's own drone is doing and where
-  function portDrones(s, { here, own }) {
-    const spot = v => { const p = nearestStation(v).s; return p && atStation(v, p) ? p : null; };
-    const still = v => v.error === "En Route" && v.status !== "moving";   // on its way, but not moving
+  // its cards give the port's own status, name the visiting drones (but the one its red line names) and tell what its own drone is doing and where
+  function portDrones(s, { port, here, waiting, own }) {
+    const spot = v => { if (v.hovering) return hoverPort(v); const p = nearestStation(v).s; return p && atStation(v, p) ? p : null; };
     const doing = v => v.status === "full" ? "waiting to unload" : v.status === "error" ? `<span class="bad-text">${v.error === "Cannot Unload" ? "can't unload" : esc(v.error).toLowerCase()}</span>` :
-      v.error !== "En Route" ? esc(v.error).toLowerCase() : still(v) ? "stopped" : "flying";
-    const where = v => { const p = spot(v); return p ? p === s ? "here" : "at " + esc(p.Name) : v.dest ? (still(v) ? "on the way to " : "to ") + esc(v.dest) : ""; };
-    return here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).map(v => Pop.row("Visitor", esc(vehicleName(v)) + Pop.unit(doing(v)))).join("") +
+      v.error !== "En Route" ? esc(v.error).toLowerCase() : v.hovering ? "hovering" : "flying";
+    const where = v => { const p = spot(v); return p ? p === s ? "here" : (v.hovering ? "above " : "at ") + esc(p.Name) : v.dest ? (v.hovering ? "on the way to " : "to ") + esc(v.dest) : ""; };
+    return Pop.row("Port status", Pop.pill(port.text, VEH_STATUS_COLOR[port.st])) +
+      here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + Pop.unit(doing(v)))).join("") +
       (own ? Pop.row("Home drone", doing(own) + Pop.unit(where(own))) : "");
   }
   // the Stations table: truck stations, train stations and drone ports, one row each
@@ -361,7 +376,7 @@ const Vehicles = (() => {
         return vs.length ? Object.entries(n).map(([t, c]) => `${c} × ${esc(t)}`).join("<br>") + (unsure ? ` ${UNKNOWN}` : "") : `<span class="muted">none</span>`; },
       tip: r => { const vs = sVehicles.get(r.id) || [], unsure = vs.some(v => !sureAt(v, r));
         return vs.length && stationPop(r, vs.map(v => Pop.row(`${fuelSwap(v)?.some(x => x.s.ID === r.id) ? WARN + " " : ""}${esc(vehicleName(v))}${sureAt(v, r) ? "" : " " + UNKNOWN}`,
-          Pop.pill(STATUS_LABEL[v.status], VEH_STATUS_COLOR[v.status]))).join("") + (unsure ? Pop.note("? Another station has the same name, and FRM doesn't say which one the route stops at.") : "")); },
+          Pop.pill(statusLabel(v), VEH_STATUS_COLOR[v.status]))).join("") + (unsure ? Pop.note("? Another station has the same name, and FRM doesn't say which one the route stops at.") : "")); },
       filter: { noun: "types", value: r => sVehicles.has(r.id) ? [...new Set(sVehicles.get(r.id).map(v => v.type))] : "None", label: n => n === "None" ? n : typeImg(n) + n } },
   ];
   const sureAt = (v, r) => vStops.get(v.id).find(x => x.s.ID === r.id).sure;
@@ -423,7 +438,7 @@ const Vehicles = (() => {
       (rate == null ? "" : Pop.row("Burning", `~${fuelNumber(rate)}${Pop.unit("/min")}`)) + Pop.note(esc(note)) + (v.rail || v.type === "Factory Cart" ? "" : stopsPop(v));
   }
   const routePop = v => v.route === null ? Pop.note(`Stock FRM reports every route as the placeholder "PathName".`) : v.route.length &&
-    Pop.head(vehicleName(v), { id: shortId(v.id), sub: `route · ${v.route.length} stop${v.route.length === 1 ? "" : "s"}`, status: STATUS_LABEL[v.status], color: VEH_STATUS_COLOR[v.status] }) + stopsPop(v, true);
+    Pop.head(vehicleName(v), { id: shortId(v.id), sub: `route · ${v.route.length} stop${v.route.length === 1 ? "" : "s"}`, status: statusLabel(v), color: VEH_STATUS_COLOR[v.status] }) + stopsPop(v, true);
   // Hover text in the tables and the header is a popup card like the maps', not the browser's slow plain tooltip: a column's
   // tip(row) builds its cells' card, and any title="…" becomes a card of its text
   function cards(el) {
@@ -781,7 +796,7 @@ const Vehicles = (() => {
     const near = v.loc ? nearestStation(v) : null, stops = v.route || [];
     const title = v.name && v.name !== v.type ? `${v.type} · ${v.name}` : v.type;
     return Pop.head(title, { id: shortId(v.id), sub: v.consist ? esc(v.consist) : v.pathName ? esc(v.pathName) : v.autopilot ? "self-driving" : "manual",
-                             status: STATUS_LABEL[v.status], color: VEH_STATUS_COLOR[v.status] }) + vehicleWhy(v) +
+                             status: statusLabel(v), color: VEH_STATUS_COLOR[v.status] }) + vehicleWhy(v) +
       Pop.sec("Driving") + Pop.row("Speed", v.speed != null ? `${fmtNum(v.speed)}${Pop.unit("km/h")}` : "–") +
       (v.nextStop ? Pop.row("Next stop", esc(v.nextStop)) : "") +
       Pop.row("Autopilot", v.autopilot ? "on" : "off") + (v.driver ? Pop.row("Driver", esc(v.driver)) : "") +
@@ -950,7 +965,7 @@ const Vehicles = (() => {
       drawMarker(v, p, c.rot, isF || stops);
       if (isF) {
         const cg = cargoText(v);
-        const label = `${v.type} ${shortId(v.id)} · ${STATUS_LABEL[v.status]}${v.speed ? ` ${v.speed.toFixed(0)} km/h` : ""}${v.nextStop ? " → " + v.nextStop : ""}${cg ? " · " + cg : ""}`;
+        const label = `${v.type} ${shortId(v.id)} · ${statusLabel(v)}${v.speed ? ` ${v.speed.toFixed(0)} km/h` : ""}${v.nextStop ? " → " + v.nextStop : ""}${cg ? " · " + cg : ""}`;
         ctx.font = "600 12px Segoe UI, sans-serif"; ctx.textBaseline = "middle";
         const w = ctx.measureText(label).width;
         ctx.fillStyle = "rgba(13,16,19,.9)"; ctx.fillRect(p.x + 20, p.y - 28, w + 12, 20);
@@ -1003,6 +1018,6 @@ const Vehicles = (() => {
     get trainStations() { return trainStations; },
     get dronePorts() { return dronePorts; },
     stationStatus, stationListeners,
-    TYPES, STATUS_LABEL, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem, fuelSwap,
+    TYPES, STATUS_LABEL, statusLabel, typeImg, fromWheeled, fromTrain, fromDrone, setDronePorts, vehicleName, vehiclePop, vehicleProblem, fuelSwap,
     networkLayers, drawNetwork, stationAt, stationPopHtml, hasNetworkData: () => !!(paths.length || rails.length || truckStations.length) };
 })();
