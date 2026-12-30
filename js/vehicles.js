@@ -276,18 +276,18 @@ const Vehicles = (() => {
   ];
 
   // A drone port's status is the port's: what the game shows on it, which follows its own drone (En Route, Unloading,
-  // No Drone ...), or what another port's drone is doing at this one when that's the bigger news. Never Cannot Unload: that's
-  // a drone's trouble, shown on the drone; the port is only full, Idle as any station with nothing to do. And what its own
-  // drone is doing (Docking, Loading ...) only while the drone is here: at its other port that's the other port's news, and
-  // this one is Idle. A drone only counts while its home port still says what it said when the drone was made (the drones
-  // aren't fetched on every tab).
-  const PORT_NEWS = ["Not Enough Fuel", "Unloading", "Loading", "Docking", "Taking Off", "En Route", "Cannot Unload"];   // biggest first
+  // No Drone ...), or what another port's drone is doing at this one when that's the bigger news: Cannot Unload, then, is the
+  // port a drone has come to and can't unload at. Its own drone's Cannot Unload isn't the port's: full with nothing to do, it's
+  // Idle as any station. And what its own drone is doing (Docking, Loading ...) only while the drone is here: at its other
+  // port that's the other port's news, and this one is Idle. A drone only counts while its home port still says what it said
+  // when the drone was made (the drones aren't fetched on every tab).
+  const PORT_NEWS = ["Not Enough Fuel", "Cannot Unload", "Unloading", "Loading", "Docking", "Taking Off", "En Route"];   // biggest first
   function portState(s) {
     const says = s.DroneStatus || "No Drone", news = t => PORT_NEWS.indexOf(t) + 1 || 99, at = v => atStation(v, s) && nearestStation(v).s === s;
     const seen = [...droneSeen.values()].filter(v => v.error === dronePorts.find(p => p.Name === v.home)?.DroneStatus), own = seen.find(v => v.home === s.Name);
-    const raw = own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
+    const raw = says === "Cannot Unload" || own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
-    const top = here[0] && news(here[0].error) < news(raw) ? here[0].error : raw, text = top === "Cannot Unload" ? "Idle" : top;
+    const text = here[0] && news(here[0].error) < news(raw) ? here[0].error : raw;
     return { text, st: DRONE_STATUS[text] || "stopped", here };
   }
   // the Stations table: truck stations, train stations and drone ports, one row each
@@ -377,7 +377,7 @@ const Vehicles = (() => {
   const NA = `<span class="muted">—</span>`, UNKNOWN = `<span class="muted">?</span>`, SETTING = { "?": "Not reported", null: "No such setting" };
   const setting = x => x == null ? NA : x === "?" ? UNKNOWN : esc(x);
   const rowOf = s => stTable.rows?.find(r => r.id === s.ID);
-  const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: STATION_COLOR[r.kind] }) + body;
+  const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: r.st === "error" ? VEH_STATUS_COLOR.error : STATION_COLOR[r.kind] }) + body;
   // what a station holds, with how fast each item changes
   const holds = (r, max) => !r.items.length ? Pop.note("empty") : r.items.slice(0, max).map(i => { const f = flowOf(r, i);
     return Pop.item(i.name, `${fmtNum(i.amount)}${i.unit ? Pop.unit(i.unit) : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
@@ -604,6 +604,8 @@ const Vehicles = (() => {
     const pw = Pop.powerWhy(s.PowerInfo);
     if (pw) return pw;
     if (kind === "drone" && !(s.PairedStation && s.PairedStation !== "None")) return Pop.why("serious", "Not paired with another port");
+    const stuck = kind === "drone" && portState(s).here.find(v => v.error === "Cannot Unload");
+    if (stuck) return Pop.why("bad", `${esc(vehicleName(stuck))} can't unload: this port is full`);
     return "";
   }
   async function pollStatic() {
@@ -751,7 +753,8 @@ const Vehicles = (() => {
           Pop.items(pl.Inventory, { max: 6 })).join("") || Pop.note("no freight platforms")) + Pop.where(s.location);
     }
     const paired = s.PairedStation && s.PairedStation !== "None" ? esc(s.PairedStation) : `<span class="warn-text">not paired</span>`;
-    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: portState(s).text, color: STATION_COLOR.drone }) + stationWhy(kind, s) +
+    const port = portState(s);
+    return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: port.text, color: port.st === "error" ? VEH_STATUS_COLOR.error : STATION_COLOR.drone }) + stationWhy(kind, s) +
       Pop.sec("Port") + Pop.row("Paired with", paired) + stationPower(s) +
       ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory) : "") +
       Pop.sec("To send") + Pop.items(s.InputInventory) + Pop.sec("Received") + Pop.items(s.OutputInventory) + Pop.where(s.location);
