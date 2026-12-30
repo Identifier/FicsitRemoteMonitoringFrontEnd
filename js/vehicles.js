@@ -288,7 +288,14 @@ const Vehicles = (() => {
     const raw = says === "Cannot Unload" || own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const text = here[0] && news(here[0].error) < news(raw) ? here[0].error : raw;
-    return { text, st: DRONE_STATUS[text] || "stopped", here };
+    return { text, st: DRONE_STATUS[text] || "stopped", here, own, of: text !== raw ? "a visiting drone" : raw === says && says !== "No Drone" ? "its own drone" : "the port itself" };
+  }
+  // its cards say whose status that is, name the visiting drones, and tell what the port's own drone is doing and where
+  function portWho(s, { of, here, own }) {
+    const where = v => { const p = nearestStation(v).s, at = p && atStation(v, p); return !at ? v.dest ? "flying to " + esc(v.dest) : "flying" :
+      (v.error === "En Route" && v.speed != null && v.speed <= 1 ? "hovering " : "") + (p === s ? "here" : "at " + esc(p.Name)); };
+    return Pop.row("Status of", of) + here.map(v => Pop.row("Visiting", `${esc(vehicleName(v))} · ${esc(v.error)}`)).join("") +
+      Pop.row("Own drone", own ? `${own.status === "stopped" && own.error === "Cannot Unload" ? "Stopped, port full" : esc(own.error)} · ${where(own)}` : s.DroneStatus && s.DroneStatus !== "No Drone" ? esc(s.DroneStatus) : "none");
   }
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
@@ -316,9 +323,9 @@ const Vehicles = (() => {
     { key: "type", label: "Type", minW: 124, val: r => Object.keys(ST_TYPES).indexOf(r.type) + " " + r.s.Name,
       cell: r => `<span class="with-icon">${icon(ST_TYPES[r.type], "icon sm")}${clamp(ST_TYPES[r.type])}</span>`,
       filter: { noun: "types", value: r => ST_TYPES[r.type], all: () => Object.values(ST_TYPES).map((value, ord) => ({ value, ord, label: icon(value, "icon sm") + value })) } },
-    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform; a drone port: where its drone is at, or what a visiting drone is doing)", val: r => r.status,
+    { key: "status", label: "Status", minW: 106, title: "What the station is doing (a train station: its busiest platform; a drone port: what its own drone or a visiting drone is doing at it, and its card says which)", val: r => r.status,
       cell: r => `<span class="pill s-${r.st}">${esc(r.status)}</span>`,
-      tip: r => r.port.here?.length && stationPop(r, r.port.here.map(v => Pop.row("Here now", `${esc(vehicleName(v))} · ${esc(v.error)}`)).join("")),
+      tip: r => r.port && stationPop(r, stationWhy(r.kind, r.s) + portWho(r.s, r.status === r.port.text ? r.port : { ...r.port, of: "the port itself" })),
       filter: { noun: "statuses", value: r => r.status } },
     { key: "mode", label: "Mode", minW: 62, title: "Whether the station loads vehicles or unloads them (a train station: its freight platforms)", val: r => r.mode || "~", cell: r => setting(r.mode),
       tip: r => stationPop(r, Pop.row("Load / Unload", setting(r.mode)) + (r.kind === "train" ? (r.s.CargoInventory || []).map((p, i) => Pop.row(`Platform ${i + 1}`, esc(p.LoadingMode || "–"))).join("")
@@ -603,9 +610,9 @@ const Vehicles = (() => {
   function stationWhy(kind, s) {
     const pw = Pop.powerWhy(s.PowerInfo);
     if (pw) return pw;
-    if (kind === "drone" && !(s.PairedStation && s.PairedStation !== "None")) return Pop.why("serious", "Not paired with another port");
     const stuck = kind === "drone" && portState(s).here.find(v => v.error === "Cannot Unload");
     if (stuck) return Pop.why("bad", `${esc(vehicleName(stuck))} can't unload: this port is full`);
+    if (kind === "drone" && !(s.PairedStation && s.PairedStation !== "None")) return Pop.why("serious", "Not paired with another port");
     return "";
   }
   async function pollStatic() {
@@ -755,7 +762,7 @@ const Vehicles = (() => {
     const paired = s.PairedStation && s.PairedStation !== "None" ? esc(s.PairedStation) : `<span class="warn-text">not paired</span>`;
     const port = portState(s);
     return Pop.head(s.Name, { id: shortId(s.ID || ""), sub: "drone port", status: port.text, color: port.st === "error" ? VEH_STATUS_COLOR.error : STATION_COLOR.drone }) + stationWhy(kind, s) +
-      Pop.sec("Port") + Pop.row("Paired with", paired) + stationPower(s) +
+      Pop.sec("Port") + portWho(s, port) + Pop.row("Paired with", paired) + stationPower(s) +
       ((s.FuelInventory || []).some(i => i.Amount > 0) ? Pop.sec("Batteries / fuel") + Pop.items(s.FuelInventory) : "") +
       Pop.sec("To send") + Pop.items(s.InputInventory) + Pop.sec("Received") + Pop.items(s.OutputInventory) + Pop.where(s.location);
   }
