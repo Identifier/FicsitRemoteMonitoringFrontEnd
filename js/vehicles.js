@@ -311,15 +311,15 @@ const Vehicles = (() => {
     // port: its own status, whatever a visitor is doing and whether or not it's powered and paired
     return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : st(guest || raw), port: { text: mine, st: st(raw) }, here, waiting, own };
   }
-  // its cards give the port's own status, name the visiting drones (but the one its red line names) and tell what its own drone is doing and where
-  function portDrones(s, { port, here, waiting, own }) {
+  // its cards give the port's own status where the pill is a visitor's, No power or Not Paired, name the visiting drones (but the one
+  // its red line names) with their pills, and give its own drone's pill and where it is
+  function portDrones(s, { text, port, here, waiting, own }) {
     const spot = v => { if (v.hovering) return hoverPort(v); const p = nearestStation(v).s; return p && atStation(v, p) ? p : null; };
-    const doing = v => v.status === "full" ? "waiting to unload" : v.status === "error" ? `<span class="bad-text">${v.error === "Cannot Unload" ? "can't unload" : esc(v.error).toLowerCase()}</span>` :
-      v.error !== "En Route" ? esc(v.error).toLowerCase() : v.hovering ? "hovering" : "flying";
+    const pill = v => Pop.pill(v.status === "error" ? v.error : statusLabel(v), VEH_STATUS_COLOR[v.status]);   // the drone's own, as in the Vehicles table
     const where = v => { const p = spot(v); return p ? p === s ? "here" : (v.hovering ? "above " : "at ") + esc(p.Name) : v.dest ? (v.hovering ? "on the way to " : "to ") + esc(v.dest) : ""; };
-    return Pop.row("Port status", Pop.pill(port.text, VEH_STATUS_COLOR[port.st])) +
-      here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + Pop.unit(doing(v)))).join("") +
-      (own ? Pop.row("Home drone", doing(own) + Pop.unit(where(own))) : "");
+    return (port.text !== text ? Pop.row("Port status", Pop.pill(port.text, VEH_STATUS_COLOR[port.st])) : "") +
+      here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
+      (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
