@@ -241,7 +241,7 @@ const Vehicles = (() => {
     return { name, rate, note };
   }
   const clamp = html => `<span class="clamp">${html}</span>`;   // long names: two lines, the rest on hover
-  const fuelLabel = n => n === SWAP ? `<span class="warn-text">⚠</span> ${SWAP}` : icon(n, "icon sm") + esc(n);
+  const fuelLabel = n => n === SWAP ? `${WARN} ${SWAP}` : icon(n, "icon sm") + esc(n);
   const COLS = [   // sorted by type at first: it never changes, and ties fall back to vehicle ID, so rows stay put
     { key: "id", label: "Vehicle", minW: 106, val: vehicleName,   // the name, then the ID the maps show and a train's makeup
       cell: v => { const name = vehicleName(v), id = shortId(v.id), sub = [name.endsWith(id) ? "" : id, v.consist].filter(Boolean).join(" · ");
@@ -321,7 +321,7 @@ const Vehicles = (() => {
       (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
   // what a truck station is doing, Transferring or Idle: FRM's LoadMode says that for now, IsTransferring once it's there (see stationRows)
-  const truckBusy = s => typeof s.IsTransferring === "boolean" ? (s.IsTransferring ? "Transferring" : "Idle") : s.LoadMode || "Idle";
+  const truckBusy = s => (s.IsTransferring ?? s.LoadMode === "Transferring") ? "Transferring" : "Idle";
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
