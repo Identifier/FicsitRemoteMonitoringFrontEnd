@@ -143,7 +143,6 @@
   .s-serious { background: #ec835a22; color: var(--serious); }
   #tab-vehicles td { line-height: 1.35; } #tab-vehicles .fixed td { white-space: normal; } #tab-vehicles .fixed td .with-icon, #tab-vehicles .fixed td.cargo { white-space: nowrap; }
   .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-  #tab-vehicles tr.rel td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rows linked to the selection: a station's vehicles, a vehicle's stations */
   #tab-vehicles .fixed td .with-icon .clamp { white-space: normal; }   /* a station's fuel: its name may take two lines */
   #tab-vehicles .card-head .hint { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* and how many there are: never a second line */
   .type { display: inline-flex; align-items: center; gap: 7px; }
@@ -264,7 +263,7 @@
   table.dt.fixed td { overflow: hidden; text-overflow: ellipsis; }
   table.dt td { padding: 5px 10px; vertical-align: middle; }
   /* rows related to the clicked item: blue edge = makes it, orange = uses it */
-  table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }
+  table.dt tr.rel td:first-child, table.dt tr.rel-make td:first-child { box-shadow: inset 4px 0 0 var(--s1); }   /* rel: linked to the selected row */
   table.dt tr.rel-use td:first-child { box-shadow: inset 4px 0 0 var(--s2); }
   .focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
   .focus-bar:empty { display: none; }

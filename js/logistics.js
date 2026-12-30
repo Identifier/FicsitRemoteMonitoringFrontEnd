@@ -49,7 +49,7 @@ function makeNetTab(kind) {
   const none = (n, side, full) => side === "prod" && !carries(n).length && !BELT ? "empty" : netEnds(n, side, full) || (side === "cons" ? "no consumers" : carries(n).length ? "no producers" : "unknown");
   // ⚠ marks: consumers that take more than the producers make (netShort), and the network's worst piece that carries less
   // than the producers before it can make (mk; a pipe: than has to get through it) or the consumers after it can take (tk)
-  const RATE = BELT ? BELT_IPM : PIPE_M3, WARN = `<b class="warn-text">⚠</b>`, W = { now: "⚠ Over production now", max: "⚠ Over max production", cap: `⚠ Over ${noun} capacity` };
+  const RATE = BELT ? BELT_IPM : PIPE_M3, W = { now: "⚠ Over production now", max: "⚠ Over max production", cap: `⚠ Over ${noun} capacity` };
   let slowSrc = null, slowOf = new Map();
   const warnOf = new WeakMap(), warns = n => {
     if (slowSrc !== mySegs()) { slowSrc = mySegs(); slowOf = new Map();

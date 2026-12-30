@@ -193,7 +193,7 @@ const Vehicles = (() => {
   // with Replace Differing Fuel on (the game's default) deletes the fuel in the vehicle and refills it with its own. FRM
   // doesn't report that setting (a station that did, as off, wouldn't count), so the swap is possible, not known.
   // null, or the stops that refuel it: [{ s, fuel }]
-  const SWAP = "Possible fuel swap";
+  const SWAP = "Possible fuel swap", UNSURE = "? Another station has the same name, and FRM doesn't say which one the route stops at.";
   function fuelSwap(v) {
     if (v.rail || v.air) return null;
     const at = stationsOf(v).flatMap(({ s, sure }) => (sure && s.ForceVehicleFuelType !== false ? s.FuelInventory || [] : []).filter(f => f.Amount > 0).map(f => ({ s, fuel: f.Name })));
@@ -202,7 +202,6 @@ const Vehicles = (() => {
   const swapText = at => at.map(x => `${x.fuel} at ${x.s.Name}`).join(", ");
   const SWAP_WHY = "A station with Replace Differing Fuel on, the game's default, deletes the fuel in the vehicle and refills it with its own, " +
     "so a tank of fuel may be lost at every stop. FRM doesn't report that setting, so this can't be confirmed from here.";
-  const WARN = `<span class="warn-text">⚠</span>`;
 
   // ---- the table ----------------------------------------------------------------------
   // vehicle images from satisfactory.wiki.gg (downloaded to ./img)
@@ -251,7 +250,7 @@ const Vehicles = (() => {
     { key: "type", label: "Type", minW: 104, val: v => v.type,
       cell: v => `<span class="type"${v.golden ? ` data-tip="Golden Factory Cart"` : ""}>${typeImg(v.type, v.golden)}${esc(v.type)}</span>`,
       filter: { noun: "types", value: v => v.type, all: () => Object.keys(TYPES).map((t, ord) => ({ value: t, ord, label: typeImg(t) + t })) } },
-    { key: "status", label: "Status", minW: 84, val: v => STATUS_ORDER[v.status],
+    { key: "status", label: "Status", minW: 104, val: v => STATUS_ORDER[v.status],   // fits "Output full" on one line
       cell: v => {
         const at = v.status === "docking" ? nearestStation(v) : null, over = v.hovering && hoverPort(v);   // the game already points "next stop" past a station while docking there
         const where = over ? ` <span class="muted small">above ${esc(over.Name)}</span>` : at && at.name && at.dist < 60 ? ` <span class="muted small">at ${esc(at.name)}</span>` : "";
@@ -321,6 +320,7 @@ const Vehicles = (() => {
       here.filter(v => v.error !== "Cannot Unload" || Pop.powerWhy(s.PowerInfo)).concat(waiting).map(v => Pop.row("Visitor", esc(vehicleName(v)) + " " + pill(v))).join("") +
       (own ? Pop.row("Home drone", pill(own) + Pop.unit(where(own))) : "");
   }
+  const truckBusy = s => s.LoadMode || "Idle";   // what a truck station is doing: Transferring or Idle
   // the Stations table: truck stations, train stations and drone ports, one row each
   const ST_TYPES = { truck: "Truck Station", fluid: "Fluid Truck Station", train: "Train Station", drone: "Drone Port" };
   const stationRows = () => [["truck", truckStations], ["train", trainStations], ["drone", dronePorts]].flatMap(([kind, list]) => list.map(s => {
@@ -328,13 +328,17 @@ const Vehicles = (() => {
     for (const i of kind === "train" ? (s.CargoInventory || []).flatMap(p => p.Inventory || []) : kind === "drone" ? [...s.InputInventory || [], ...s.OutputInventory || []] : s.Inventory || [])
       if (i.Amount > 0) sum[i.Name] = (sum[i.Name] || 0) + i.Amount;
     const busy = kind === "train" && (s.CargoInventory || []).map(p => p.LoadingStatus).find(x => x && !/^(Idle|Empty Platform)$/.test(x));
-    const port = kind === "drone" && portState(s), status = Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? s.LoadMode || "Idle" : port ? port.text : busy || "Idle";
-    // its two settings: "?" where FRM doesn't report one yet, null where there's none. Whether a truck station loads or unloads
-    // (FRM's LoadMode only says Transferring or Idle) and whether it replaces differing fuel (a ForceVehicleFuelType was asked for)
+    const port = kind === "drone" && portState(s), status = Pop.powerWhy(s.PowerInfo) ? "No power" : kind === "truck" ? truckBusy(s) : port ? port.text : busy || "Idle";
+    // Its two settings, null where there's none or FRM doesn't report it yet. Both show up by themselves once FRM does:
+    //  - mode, whether it loads or unloads. A truck station's LoadMode only says Transferring or Idle for now:
+    //    https://github.com/porisius/FicsitRemoteMonitoring/issues/344 (should a separate field say whether it's transferring,
+    //    as asked there, truckBusy() has to read that one)
+    //  - replace, a truck station's Replace Differing Fuel. FRM doesn't send it yet; ForceVehicleFuelType is the name asked
+    //    for in https://github.com/porisius/FicsitRemoteMonitoring/issues/343 (here and in fuelSwap(), should it get another)
     const modes = kind === "truck" ? [s.LoadMode] : kind === "train" ? (s.CargoInventory || []).map(p => p.LoadingMode) : [];
     return { id: s.ID, kind, s, type, items: Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([name, amount]) => itemOf(name, amount)),
-      mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || (kind === "truck" ? "?" : null),
-      replace: kind !== "truck" ? null : typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : "?",
+      mode: ["Load", "Unload"].filter(m => modes.some(x => String(x).startsWith(m))).join(" + ") || null,
+      replace: kind === "truck" && typeof s.ForceVehicleFuelType === "boolean" ? (s.ForceVehicleFuelType ? "On" : "Off") : null,
       fuel: kind === "train" ? null : (s.FuelInventory || []).filter(f => f.Amount > 0),
       status, st: status === "No power" ? "error" : port ? port.st : status === "Idle" ? "stopped" : "docking", port };
   }));
@@ -352,18 +356,19 @@ const Vehicles = (() => {
       tip: r => { const more = stationWhy(r.kind, r.s) + (r.port ? portDrones(r.s, r.port) : ""); return more && stationPop(r, more); },
       filter: { noun: "statuses", value: r => r.status } },
     { key: "mode", label: "Mode", minW: 62, title: "Whether the station loads vehicles or unloads them (a train station: its freight platforms)", val: r => r.mode || "~", cell: r => setting(r.mode),
-      tip: r => stationPop(r, Pop.row("Load / Unload", setting(r.mode)) + (r.kind === "train" ? (r.s.CargoInventory || []).map((p, i) => Pop.row(`Platform ${i + 1}`, esc(p.LoadingMode || "–"))).join("")
-        : Pop.note(r.mode === "?" ? "FRM doesn't report this setting yet: its LoadMode only says whether the station is transferring or idle." : "A drone port sends and receives."))),
-      filter: { noun: "settings", value: r => SETTING[r.mode] || r.mode } },
+      tip: r => stationPop(r, (r.mode ? Pop.row("Load / Unload", r.mode) : "") + (r.kind === "train" ? (r.s.CargoInventory || []).map((p, i) => Pop.row(`Platform ${i + 1}`, esc(p.LoadingMode || "–"))).join("")
+        : r.mode ? "" : Pop.note(r.kind === "truck" ? "FRM doesn't report this setting yet: its LoadMode only says whether the station is transferring or idle." : "A drone port sends and receives."))),
+      filter: { noun: "settings", value: r => r.mode || unset(r) } },
     { key: "fuel", label: "Fuel", minW: 150, title: "Fuel stocked for the vehicles that stop here", val: r => r.fuel?.[0]?.Name || "~",
       cell: r => !r.fuel ? NA : !r.fuel.length ? `<span class="muted">none</span>`
         : `<span class="with-icon">${swapsAt(r).length ? WARN : ""}${icon(r.fuel[0].Name, "icon sm")}${clamp(esc(r.fuel.map(f => cargoItemText(itemOf(f.Name, f.Amount))).join(", ")))}</span>`,
       tip: r => stationPop(r, r.fuel ? stationFuel(r) + swapRows(r) : Pop.note("Trains use electricity, not vehicle fuel.")),
       filter: { noun: "fuels", value: r => r.fuel && (r.fuel.length ? [...r.fuel.map(f => f.Name), swapsAt(r).length ? SWAP : null] : "None"), label: n => n === "None" ? n : fuelLabel(n) } },
     { key: "replace", label: "Replace", minW: 74, title: "Whether a truck station replaces differing fuel (its Replace Differing Fuel setting)", val: r => r.replace || "~", cell: r => setting(r.replace),
-      tip: r => stationPop(r, Pop.row("Replace fuel", setting(r.replace)) + Pop.note(r.replace === null ? "Only truck stations have this setting."
-        : (r.replace === "?" ? "FRM doesn't report this setting yet. " : "") + "A station with Replace Differing Fuel on, the game's default, deletes the fuel in a vehicle that carries another and refills it with its own.")),
-      filter: { noun: "settings", value: r => SETTING[r.replace] || r.replace } },
+      hide: rows => !rows.some(r => r.replace),   // (until FRM reports it)
+      tip: r => stationPop(r, (r.replace ? Pop.row("Replace fuel", r.replace) : "") + Pop.note(r.kind !== "truck" ? "Only truck stations have this setting."
+        : (r.replace ? "" : "FRM doesn't report this setting here. ") + "A station with Replace Differing Fuel on, the game's default, deletes the fuel in a vehicle that carries another and refills it with its own.")),
+      filter: { noun: "settings", value: r => r.replace || unset(r) } },
     { key: "items", label: "Contents", cls: "cargo", minW: 84, title: "What's in the station (a train station: its freight platforms; a drone port: what it has to send and has received), and how fast that changes",
       val: r => r.items.map(cargoItemText).join(", "),
       cell: r => r.items.length ? r.items.map(i => `<span class="with-icon">${icon(i.name, "icon sm")}${esc(cargoItemText(i))}</span>`).join(", ") +
@@ -376,7 +381,7 @@ const Vehicles = (() => {
         return vs.length ? Object.entries(n).map(([t, c]) => `${c} × ${esc(t)}`).join("<br>") + (unsure ? ` ${UNKNOWN}` : "") : `<span class="muted">none</span>`; },
       tip: r => { const vs = sVehicles.get(r.id) || [], unsure = vs.some(v => !sureAt(v, r));
         return vs.length && stationPop(r, vs.map(v => Pop.row(`${fuelSwap(v)?.some(x => x.s.ID === r.id) ? WARN + " " : ""}${esc(vehicleName(v))}${sureAt(v, r) ? "" : " " + UNKNOWN}`,
-          Pop.pill(statusLabel(v), VEH_STATUS_COLOR[v.status]))).join("") + (unsure ? Pop.note("? Another station has the same name, and FRM doesn't say which one the route stops at.") : "")); },
+          Pop.pill(statusLabel(v), VEH_STATUS_COLOR[v.status]))).join("") + (unsure ? Pop.note(UNSURE) : "")); },
       filter: { noun: "types", value: r => sVehicles.has(r.id) ? [...new Set(sVehicles.get(r.id).map(v => v.type))] : "None", label: n => n === "None" ? n : typeImg(n) + n } },
   ];
   const sureAt = (v, r) => vStops.get(v.id).find(x => x.s.ID === r.id).sure;
@@ -405,15 +410,16 @@ const Vehicles = (() => {
     return min < 1 ? "How fast the contents change shows after a minute on this tab." : `Change per minute, measured over the last ${fmtNum(min)} min on this tab.`; };
 
   // ---- popup cards for the tables' cells ----------------------------------------------
-  const NA = `<span class="muted">—</span>`, UNKNOWN = `<span class="muted">?</span>`, SETTING = { "?": "Not reported", null: "No such setting" };
-  const setting = x => x == null ? NA : x === "?" ? UNKNOWN : esc(x);
+  const NA = `<span class="muted">—</span>`, UNKNOWN = `<span class="muted">?</span>`;
+  // a station's setting: a dash where it has none, or FRM doesn't report it
+  const setting = x => x || NA, unset = r => r.kind === "truck" ? "Not reported" : "No such setting";
   const rowOf = s => stTable.rows?.find(r => r.id === s.ID);
   const stationPop = (r, body) => Pop.head(r.s.Name, { id: shortId(r.id), sub: ST_TYPES[r.type].toLowerCase(), status: r.status, color: VEH_STATUS_COLOR[r.st] }) + body;
   // what a station holds, with how fast each item changes
   const holds = (r, max) => !r.items.length ? Pop.note("empty") : r.items.slice(0, max).map(i => { const f = flowOf(r, i);
     return Pop.item(i.name, `${fmtNum(i.amount)}${i.unit ? Pop.unit(i.unit) : ""}${f ? Pop.unit("· " + f) : ""}`); }).join("") + (r.items.length > max ? Pop.note(`+${r.items.length - max} more`) : "");
   const stationFuel = r => !r.fuel ? "" : Pop.row("Fuel", r.fuel.length ? r.fuel.map(f => `<span>${icon(f.Name, "icon sm")}${esc(cargoItemText(itemOf(f.Name, f.Amount)))}</span>`).join(" ") : `<span class="muted">none</span>`) +
-    (r.kind === "truck" ? Pop.row("Replace fuel", setting(r.replace)) : "");
+    (r.replace ? Pop.row("Replace fuel", r.replace) : "");
   const swapRows = r => { const vs = swapsAt(r);
     return vs.length ? Pop.note(`⚠ ${SWAP} for ${esc(vs.map(vehicleName).join(", "))}: other stations on ${vs.length === 1 ? "its route stock" : "their routes stock"} another fuel.`, "warn-text") + Pop.note(SWAP_WHY) : ""; };
   // which of its route's stops a station is: all of that name, "or" when several stations share it
@@ -426,9 +432,9 @@ const Vehicles = (() => {
     const at = vStops.get(v.id) || [], max = full ? 5 : 8;
     const html = at.slice(0, max).map(({ s, sure }) => { const r = rowOf(s);
       return !r ? "" : Pop.sec(`${stopTag(v, s, at)} · ${s.Name} ${shortId(s.ID)}${sure ? "" : " ?"}${s.Name === v.nextStop ? " → next" : ""}`) +
-        (r.kind === "drone" ? "" : Pop.row("Load / Unload", setting(r.mode))) + stationFuel(r) + (!full ? "" : r.items.length ? holds(r, 3) : Pop.row("Contents", `<span class="muted">empty</span>`)); }).join("") +
+        (r.mode ? Pop.row("Load / Unload", r.mode) : "") + stationFuel(r) + (!full ? "" : r.items.length ? holds(r, 3) : Pop.row("Contents", `<span class="muted">empty</span>`)); }).join("") +
       (at.length > max ? Pop.note(`+${at.length - max} more`) : "");
-    return html + (html.includes(UNKNOWN) || at.some(x => !x.sure) ? Pop.note("? FRM doesn't report this" + (at.some(x => !x.sure) ? ", or which of the stations of that name it is" : " setting yet") + ".") : "");
+    return html + (at.some(x => !x.sure) ? Pop.note(UNSURE) : "");
   }
   function fuelPop(v) {
     const { name, rate, note } = fuelDetails(v), swap = fuelSwap(v);
@@ -757,7 +763,7 @@ const Vehicles = (() => {
   function stationPopHtml({ kind, s }, list) {
     const docked = dockedAt(s, list), dockRow = docked.length ? Pop.row("Vehicles here", docked.map(v => `${esc(v.type)} ${esc(shortId(v.id))}`).join(", ")) : "";
     if (kind === "truck") {
-      const mode = Pop.powerWhy(s.PowerInfo) ? "No power" : s.LoadMode || "Idle", swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
+      const mode = Pop.powerWhy(s.PowerInfo) ? "No power" : truckBusy(s), swaps = (list || vehicles).filter(v => fuelSwap(v)?.some(x => x.s.ID === s.ID));
       return Pop.head(s.Name, { id: shortId(s.ID), sub: "truck station", status: mode, color: VEH_STATUS_COLOR[mode === "No power" ? "error" : mode === "Idle" ? "stopped" : "docking"] }) + stationWhy(kind, s) +
         Pop.sec("Station") + (s.StationStatus ? Pop.row("Status", esc(s.StationStatus)) : "") + dockRow + stationPower(s) +
         Pop.sec("Inventory") + Pop.items(s.Inventory, { max: 10 }) +
