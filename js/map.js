@@ -287,7 +287,11 @@ function drawLogistics(mv, keep, hi, hover) {
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : l.bn ? "#f2c14e" : "#0d1013"; ctx.lineWidth = on || l.bn ? 2.5 : 1.5;
+      const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
+      if (edge && l.bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
+        ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
+      }
+      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = l.bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || l.bn ? 2.5 : 1.5;
       ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
