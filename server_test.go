@@ -79,6 +79,13 @@ func TestBeltItems(t *testing.T) {
 	want("belt consumers", nets[0].Cons, flows{"Copper Ingot": {"Constructor": {4, 8, 1}}})
 	want("second belt producers", nets[1].Prod, flows{"Iron Rod": {"Constructor": {10, 15, 1}}})
 	want("second belt consumers", nets[1].Cons, nil)
+	// storage, stations and sinks have no rate: a network says which kinds put things on it and which it takes them to
+	segs = []Obj{belt("b1", "box", "splitter"), belt("b2", "splitter", "sink"), belt("b3", "splitter", "constructor")}
+	buildings = append(buildings, building{'o', "Storage Container", "box", box{}}, building{'o', "AWESOME Sink", "sink", box{}})
+	_, _, nets = networks("belt", segs, []Obj{{ID: "splitter"}}, buildings, nil, map[string][]string{"box": {"Wood"}}, nil)
+	if len(nets) != 1 || !slices.Equal(nets[0].From, []string{"Storage Container"}) || !slices.Equal(nets[0].To, []string{"AWESOME Sink"}) {
+		t.Fatalf("belt ends: %+v", nets)
+	}
 	// a pipe has no direction: its machines make or take the fluid in it
 	pipe := Obj{ID: "p", Name: "Pipeline Mk.1", Fluid: "Water", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: ptr("constructor"), ConnectedTo1: ptr("smelter1")}
 	rates = map[string]map[string][4]float64{"smelter1": {"Water": {50, 120, 0, 0}, "Fuel": {1, 1, 1, 1}}, "constructor": {"Water": {0, 0, 45, 90}}}
@@ -87,6 +94,10 @@ func TestBeltItems(t *testing.T) {
 	}
 	want("pipe producers", nets[0].Prod, flows{"Water": {"Smelter": {50, 120, 1}}})
 	want("pipe consumers", nets[0].Cons, flows{"Water": {"Constructor": {45, 90, 1}}})
+	pipe.ConnectedTo1 = ptr("box") // a pipe flows either way: a buffer on it may give or take
+	if _, _, nets = networks("pipe", []Obj{pipe}, nil, buildings, nil, nil, rates); len(nets) != 1 || !slices.Equal(nets[0].From, []string{"Storage Container"}) || !slices.Equal(nets[0].To, nets[0].From) {
+		t.Fatalf("pipe ends: %+v", nets)
+	}
 }
 
 func TestAcceptsGzip(t *testing.T) {

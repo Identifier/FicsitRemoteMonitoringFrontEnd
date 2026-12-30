@@ -170,9 +170,12 @@ type logiNet struct {
 	St      []string    `json:"st"`
 	Items   []string    `json:"items,omitempty"` // belts: what is put on it, most sources first
 	// what it carries -> kind of machine at its ends -> what those make of it (its producers) or take of it (its
-	// consumers): now and at most, per minute, then how many of them
+	// consumers): now and at most, per minute, then how many of them. From, To: the kinds of storage, station and sink
+	// (they have no rate) that put things on it, and that it takes them to
 	Prod   map[string]map[string]*[3]float64 `json:"prod,omitempty"`
 	Cons   map[string]map[string]*[3]float64 `json:"cons,omitempty"`
+	From   []string                          `json:"from,omitempty"`
+	To     []string                          `json:"to,omitempty"`
 	Cap    *float64                          `json:"cap"`
 	Box    [4]int64                          `json:"box"`
 	HL     string                            `json:"hl,omitempty"`
@@ -428,10 +431,15 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	outNets := make([]*logiNet, 0, len(order))
 	for _, r := range order {
 		n := nets[r]
-		names := map[string]int{}
+		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
 		n.St = []string{}
 		for t, side := range touch[r] {
 			names[t.name]++
+			for k := range ends {
+				if t.cat == 'o' && (kind != "belt" || side&(1+k) != 0) { // a pipe flows either way
+					ends[k][t.name]++
+				}
+			}
 			n.P = n.P || t.cat == 'p'
 			n.W = n.W || t.cat == 'w'
 			if storage[t.id] {
@@ -464,6 +472,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		if kind == "belt" {
 			n.Items = mostFirst(carried[r])
 		}
+		n.From, n.To = mostFirst(ends[0]), mostFirst(ends[1])
 		n.Touches = make(ordered, len(nameOrder))
 		for i, name := range nameOrder {
 			n.Touches[i] = kv{name, names[name]}

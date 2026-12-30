@@ -329,7 +329,7 @@ function netTooltip(n, seg) {
     (!belt ? pipeHeadLift(seg) : "") +
     [["prod", "Production", belt ? "unknown" : "no producers"], ["cons", "Consumption", "no consumers"]].map(([side, title, none]) => {   // what is put on it and taken off it
       const list = sideRows(n, side, unit, side === "prod" && n.items || []);
-      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : ""); }).join("") +
+      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(netEnds(n, side, true) || none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : ""); }).join("") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
@@ -348,7 +348,12 @@ const netSide = (n, side) => Object.entries(n[side] || {}).map(([item, kinds]) =
   v: [0, 1].map(i => Object.values(kinds).reduce((a, k) => a + k[i], 0)) })).sort((a, b) => b.v[1] - a.v[1]);
 // a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
 const sideRows = (n, side, unit, put = []) => { const f = netSide(n, side);
-  return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">no producers</span>`))]; };
+  return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">${netEnds(n, side, true) || "no producers"}</span>`))]; };
+// where its things come from (side "prod") or go to ("cons") when no machine makes or takes them: the kinds of storage,
+// station and sink at its ends, by name (full) or in a word
+const END_WORD = name => /Station|Platform/.test(name) ? "station" : /Container|Buffer/.test(name) ? "storage" : /Uploader/.test(name) ? "depot" : /Sink/.test(name) ? "sink" : /Drone Port/.test(name) ? "drone port" : name;
+const netEnds = (n, side, full) => { const l = n[side === "prod" ? "from" : "to"] || [];
+  return l.length ? `${side === "prod" ? "from" : "to"} ${[...new Set(l.map(full ? esc : END_WORD))].join(", ")}` : ""; };
 const rateText = (v, unit = "") => `${fmtRate(v[0])} / ${fmtRate(v[1])}${unit && Pop.unit(unit)}`, NOW_MAX = " (now / max)";
 
 // the head-lift lines of a pipe piece's popup: what pushes the fluid here, how high that reaches, and this piece
