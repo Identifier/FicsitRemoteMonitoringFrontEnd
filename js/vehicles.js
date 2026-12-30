@@ -291,7 +291,7 @@ const Vehicles = (() => {
     const raw = says === "Cannot Unload" || own && !at(own) && !["En Route", "Not Enough Fuel"].includes(says) ? "Idle" : says;
     const here = seen.filter(v => v.home !== s.Name && news(v.error) < 99 && v.error !== "En Route" && at(v)).sort((a, b) => news(a.error) - news(b.error));
     const guest = here[0] && news(here[0].error) < news(raw) ? here[0].error : "";
-    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : guest !== "Cannot Unload" && raw !== "Not Enough Fuel" && lonePort(s) ? "Not Paired" :
+    const text = Pop.powerWhy(s.PowerInfo) ? "No power" : DRONE_STATUS[guest || raw] !== "error" && lonePort(s) ? "Not Paired" :
       guest ? "Visitor " + guest : ["Idle", "No Drone", "Not Enough Fuel"].includes(raw) ? raw : "Home Drone " + raw;
     return { text, st: text === "No power" ? "error" : text === "Not Paired" ? "serious" : DRONE_STATUS[guest || raw] || "stopped", here, own };
   }
