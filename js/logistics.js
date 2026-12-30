@@ -309,9 +309,11 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
          onFilter: () => { Storage.push(map); render(); },   // storage points are pushed to the map, not drawn live
          isSel: r => isSel("st", r.id), rowAttrs: r => `data-st="${esc(r.id)}" class="${isSel("st", r.id) ? "sel" : ""}"` });
     map = new MapView($(id("Map")), {
-      storeKey: P + ".map", layerMenu: true, layers: [],
-      // on to start with: this tab's belts or pipes and the storage on its side (the rest is in the Layers menu)
-      world: { on: l => l.group === (BELT ? "Belts" : "Pipes") || (l.key.startsWith("st:") && (storageKind(l.label) === "fluid") !== BELT) },
+      storeKey: P + ".map2", layerMenu: true, layers: [],
+      // on to start with: this tab's belts or pipes, the storage on its side, and what they run between: the machines,
+      // generators and stations, and for belts the sinks, the Space Elevator and the drone ports (the rest is in the Layers menu)
+      world: { on: l => l.group === (BELT ? "Belts" : "Pipes") || (l.key.startsWith("st:") && (storageKind(l.label) === "fluid") !== BELT) ||
+        ["machines", "gens", "truckStations", "trainStations", ...(BELT ? ["elevator", "sinks", "dronePorts"] : [])].includes(l.key) },
       logistics: b => { const n = net(b.n); return !n || n.kind !== kind || passes(n); },   // the map follows both tables' filters
       storage: s => !mine(s) || stPasses(s),
       highlight: () => sel?.kind === "net" ? [sel.id] : [],
