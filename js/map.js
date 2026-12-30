@@ -268,10 +268,15 @@ function drawLogistics(mv, keep, hi, hover) {
   // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift
   for (const [kind, is, color, width] of [["belt", b => b.bn, "#f2c14e", w], ["pipe", b => b.bn, "#f2c14e", w * 2.2],
        ...(mv.isOn("headlift") ? ["warn", "bad"] : []).map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2])]) {
-    const segs = Logistics[kind + "s"].filter(b => is(b) && keep(b) && mv.isOn(kind + b.t));
-    if (!segs.length) continue;
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+    const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && mv.isOn(kind + b.t));
+    // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
+    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
+      if (!segs.length) continue;
+      ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
+      if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
+      ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+    }
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
   if (mv.isOn("lifts")) {
