@@ -275,7 +275,7 @@ function drawLogistics(mv, keep, hi, hover) {
       ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
       if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
       ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 4; ctx.beginPath(); path(segs); ctx.stroke();
-      ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, 4]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = color; ctx.lineWidth = width + 1.5; ctx.setLineDash([6, width + 5.5]); ctx.beginPath(); path(segs); ctx.stroke(); ctx.setLineDash([]);   // 4 px between the dashes' round ends
     }
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
