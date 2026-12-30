@@ -160,15 +160,18 @@ function playerTip(p) {
 // of /logistics (the server works out the networks). opts.highlight() -> network id(s) draws those networks on top.
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
+const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
 const logisticsLayers = keep => [
   ...[1, 2, 3, 4, 5, 6].map(t => ({ key: "belt" + t, group: "Belts", label: `Mk.${t} belts`, swatch: `background:${BELT_COLOR[t]}`,
     count: () => Logistics.belts.filter(b => b.t === t && keep(b)).length })),
   { key: "lifts", group: "Belts", label: "Conveyor lifts", swatch: `background:${BELT_COLOR[4]};height:10px;width:10px;border-radius:2px;outline:1px solid #0d1013`,
     count: () => Logistics.lifts.filter(keep).length },
+  { key: "beltbn", group: "Belts", label: "Bottlenecks", swatch: BN_SWATCH, count: () => [...Logistics.belts, ...Logistics.lifts].filter(b => b.bn && keep(b)).length },
   ...[1, 2].map(t => ({ key: "pipe" + t, group: "Pipes", label: `Mk.${t} pipes`,
     swatch: `background:linear-gradient(${PIPE_COLOR[t]} 0 30%, #0d1013 30% 70%, ${PIPE_COLOR[t]} 70%);height:6px`,
     count: () => Logistics.pipes.filter(b => b.t === t && keep(b)).length })),
   { key: "pumps", group: "Pipes", label: "Pumps & valves", color: PIPE_COLOR[1], shape: "pump", size: 4.5 },
+  { key: "pipebn", group: "Pipes", label: "Bottlenecks", swatch: BN_SWATCH, count: () => Logistics.pipes.filter(b => b.bn && keep(b)).length },
   { key: "headlift", group: "Pipes", label: "Head lift problems", color: "var(--bad)", shape: "alert", size: 6, top: true,
     title: "Pipes higher than their pump, extractor or machine can push the fluid (they stay empty or flow slowly) and pumps working past their head lift" },
 ];
@@ -212,7 +215,7 @@ function pumpTip(p) {
     (!p.valve ? Pop.sec("Power") + Pop.row("Using", Pop.mw(p.mw)) : "") +
     Pop.where({ x: p.x, y: p.y, z: p.z * 100 });
 }
-const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift"]);
+const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "lifts", "pipe1", "pipe2", "pumps", "headlift", "beltbn", "pipebn"]);
 const Logistics = {
   belts: [], lifts: [], pipes: [], networks: [], counts: {}, headlift: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => LOGI_KEYS.has(k),
@@ -265,10 +268,13 @@ function drawLogistics(mv, keep, hi, hover) {
   };
   for (const id of hi) outline(id, "#fa9549");                  // picked
   for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
-  // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift
-  for (const [kind, is, color, width] of [["belt", b => b.bn, "#f2c14e", w], ["pipe", b => b.bn, "#f2c14e", w * 2.2],
-       ...(mv.isOn("headlift") ? ["warn", "bad"] : []).map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2])]) {
-    const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && mv.isOn(kind + b.t));
+  // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
+  // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
+  const set = k => mv.layers.find(l => l.key === k)?.on;
+  for (const [kind, is, color, width, key] of [["belt", b => b.bn, "#f2c14e", w, "beltbn"], ["pipe", b => b.bn, "#f2c14e", w * 2.2, "pipebn"],
+       ...["warn", "bad"].map(sev => ["pipe", b => b.hl === sev, sev === "bad" ? "#ef5f5f" : "#f2c14e", w * 2.2, "headlift"])]) {
+    if (!mv.isOn(key)) continue;
+    const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && set(kind + b.t));
     // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
     for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
       if (!segs.length) continue;
@@ -279,19 +285,21 @@ function drawLogistics(mv, keep, hi, hover) {
     }
   }
   // conveyor lifts: belt pieces that go straight up, so a marker on top of the belts (belt colour by tier, ↕)
-  if (mv.isOn("lifts")) {
+  const bnOn = mv.isOn("beltbn");
+  if (set("lifts") && (mv.isOn("lifts") || bnOn)) {
     const r = Math.max(3.5, Math.min(7.5, w * 2.6));
     for (const l of Logistics.lifts) {
-      if (!keep(l)) continue;
+      const bn = l.bn && bnOn;
+      if (!keep(l) || !(bn || mv.isOn("lifts"))) continue;
       const q = mv.toScreen(l.ip || (l.ip = worldToImg(l.x, l.y)));
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
       const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
-      if (edge && l.bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
+      if (edge && bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
         ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
       }
-      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = l.bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || l.bn ? 2.5 : 1.5;
+      ctx.fillStyle = BELT_COLOR[l.t] || BELT_COLOR[1]; ctx.strokeStyle = bn ? "#f2c14e" : edge || "#0d1013"; ctx.lineWidth = on || bn ? 2.5 : 1.5;
       ctx.beginPath(); ctx.roundRect(q.x - r, q.y - r, r * 2, r * 2, r * 0.35); ctx.fill(); ctx.stroke();
       if (r >= 4.5) {   // ↕ arrow
         const a = r * 0.62, h = r * 0.32;
