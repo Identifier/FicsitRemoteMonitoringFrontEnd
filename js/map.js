@@ -329,7 +329,7 @@ function netTooltip(n, seg) {
     (!belt ? pipeHeadLift(seg) : "") +
     [["prod", "Production", belt ? "unknown" : "no producers"], ["cons", "Consumption", "no consumers"]].map(([side, title, none]) => {   // what is put on it and taken off it
       const list = sideRows(n, side, unit, side === "prod" && n.items || []);
-      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(netEnds(n, side, true) || none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : ""); }).join("") +
+      return Pop.sec(`${title}${n[side] ? NOW_MAX : ""}`) + (list.slice(0, 6).join("") || Pop.note(netEnds(n, side, true) || none)) + (list.length > 6 ? Pop.note(`+${list.length - 6} more`) : "") + (side === "cons" ? shortNotes(n) : ""); }).join("") +
     Pop.sec("Whole network") + Pop.row("Length", n.len >= 1000 ? `${fmtNum(n.len / 1000, 1)}${Pop.unit("km")}` : `${fmtNum(n.len)}${Pop.unit("m")}`) +
     Pop.row("Pieces", `${fmtNum(n.segs)}${n.lifts ? Pop.unit(`+ ${n.lifts} lift${n.lifts > 1 ? "s" : ""}`) : ""}`) +
     Pop.row("Bottleneck", n.cap ? `${fmtNum(n.cap)}${Pop.unit(belt ? "items/min" : "m³/min")}` : `<span class="muted">none</span>`) +
@@ -346,6 +346,16 @@ function netTooltip(n, seg) {
 // there are. Shown the way the Production tab shows a machine's rates: now / max
 const netSide = (n, side) => Object.entries(n[side] || {}).map(([item, kinds]) => ({ item, kinds: Object.entries(kinds),
   v: [0, 1].map(i => Object.values(kinds).reduce((a, k) => a + k[i], 0)) })).sort((a, b) => b.v[1] - a.v[1]);
+// ⚠ what its consumers take more of than its producers make: now (by more than a quarter, and 3% of what they can take:
+// the rates are averages that lag, so less means nothing) and at most. Items no machine on the network makes are left out
+const netShort = n => { const p = netSide(n, "prod"), both = netSide(n, "cons").map(c => [c, p.find(x => x.item === c.item)]).filter(x => x[1]);
+  return { now: both.filter(([c, m]) => c.v[0] - m.v[0] > Math.max(0.25 * m.v[0], 0.03 * c.v[1])), max: both.filter(([c, m]) => c.v[1] > m.v[1] * 1.001) }; };
+const shortNotes = n => { const s = netShort(n), per = v => `${fmtRate(v)}${n.kind === "belt" ? "" : " m³"}/min`;
+  const who = c => Object.keys(n.cons).length > 1 ? `${esc(c.item)}: consumers` : "Consumers";   // which item, if it takes several
+  const l = [...s.now.map(([c, m]) => `${who(c)} take ${per(c.v[0])} now, producers make ${per(m.v[0])}`),
+             ...s.max.map(([c, m]) => `${who(c)} can take ${per(c.v[1])}, producers can make ${per(m.v[1])}`)];
+  return l.slice(0, 4).map(t => Pop.note("⚠ " + t, "warn-text")).join("") + (l.length > 4 ? Pop.note(`+${l.length - 4} more`) : "") +
+    (l.length && n.from?.length ? Pop.note(`the rest comes ${netEnds(n, "prod", true)}`) : ""); };
 // a popup's rows for that: each item with its rate, then the items put on the network that nothing on it makes (out of storage or a station)
 const sideRows = (n, side, unit, put = []) => { const f = netSide(n, side);
   return [...f.map(x => Pop.item(x.item, rateText(x.v, unit))), ...put.filter(i => !f.some(x => x.item === i)).map(i => Pop.item(i, `<span class="muted">${netEnds(n, side, true) || "no producers"}</span>`))]; };

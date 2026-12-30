@@ -47,17 +47,32 @@ function makeNetTab(kind) {
   const total = (n, side, i) => netSide(n, side).reduce((a, f) => a + f.v[i], 0);   // i: 0 = now, 1 = max
   // nothing on that side has a rate: the storage, stations or sinks things come from or go to, if any (in full: by name)
   const none = (n, side, full) => side === "prod" && !carries(n).length && !BELT ? "empty" : netEnds(n, side, full) || (side === "cons" ? "no consumers" : carries(n).length ? "no producers" : "unknown");
-  const flowCell = (n, side) => { const f = flows(n, side), max = total(n, side, 1);   // two lines whatever it carries: every icon, the names as far as they fit, and the rate now; then the max
-    return (f.length ? `<span class="with-icon cut">${f.slice(0, 3).map(x => icon(x.item, "icon sm")).join("")}<span>${esc(f.map(x => x.item).join(", "))}</span>${max ? fmtRate(total(n, side, 0)) + (BELT ? "" : " m³") : ""}</span>` : `<span class="muted">–</span><br>`) +
-      `<span class="muted sub">${max ? `max ${fmtRate(max)}${BELT ? "" : " m³"}/min` : none(n, side)}</span>`; };
+  // ⚠ marks: consumers that take more than the producers make (netShort), and the network's worst piece that carries less
+  // than the producers before it can make (mk; a pipe: than has to get through it) or the consumers after it can take (tk)
+  const RATE = BELT ? BELT_IPM : PIPE_M3, WARN = `<b class="warn-text">⚠</b>`, W = { now: "⚠ Over production now", max: "⚠ Over max production", cap: `⚠ Over ${noun} capacity` };
+  let slowSrc = null, slowOf = new Map();
+  const warnOf = new WeakMap(), warns = n => {
+    if (slowSrc !== mySegs()) { slowSrc = mySegs(); slowOf = new Map();
+      for (const s of BELT ? [...slowSrc, ...Logistics.lifts] : slowSrc) for (const k of ["mk", "tk"]) if (s[k]) { const o = slowOf.get(s.n) || slowOf.set(s.n, {}).get(s.n);
+        if (!(o[k]?.[0] - o[k]?.[1] >= s[k] - RATE[s.t])) o[k] = [s[k], RATE[s.t]]; } }
+    return warnOf.get(n) || warnOf.set(n, { ...netShort(n), ...slowOf.get(n.id) }).get(n); };
+  const slow = (n, side) => warns(n)[BELT && side === "cons" ? "tk" : "mk"];
+  const flags = (n, side) => { const w = warns(n); return side === "prod" ? w.mk ? [W.cap] : [] : [w.now.length && W.now, w.max.length && W.max, (w.mk || w.tk) && W.cap].filter(Boolean); };
+  const flagged = () => !!table?.f.cons?.length && table.f.cons.every(v => v[0] === "⚠");   // the Consumption filter lists the marked networks (the tile)
+  const itemLabel = v => v[0] === "⚠" ? `<span class="warn-text">${v}</span>` : v === NOTHING || v === "None" ? v : icon(v, "icon sm") + esc(v);
+  const flowCell = (n, side) => { const f = flows(n, side), max = total(n, side, 1), w = warns(n), c = side === "cons";   // two lines whatever it carries: every icon, the names as far as they fit, and the rate now; then the max
+    return (f.length ? `<span class="with-icon cut">${f.slice(0, 3).map(x => icon(x.item, "icon sm")).join("")}${c && w.now.length ? WARN : ""}<span>${esc(f.map(x => x.item).join(", "))}</span>${max ? fmtRate(total(n, side, 0)) + (BELT ? "" : " m³") : ""}</span>` : `<span class="muted">–</span><br>`) +
+      `<span class="muted sub">${max ? `${slow(n, side) || c && w.max.length ? WARN + " " : ""}max ${fmtRate(max)}${BELT ? "" : " m³"}/min` : none(n, side)}</span>`; };
   // the popups over those cells and over Bottleneck: each kind of producer or consumer, with what it makes or takes
   const sidePop = (n, side) => { const f = netSide(n, side), rows = f.flatMap(x => x.kinds.map(([k, v]) => [x.item, k, v])).sort((a, b) => b[2][1] - a[2][1]);
     return Pop.sec(SIDE[side][1] + (rows.length ? NOW_MAX : "")) + (rows.slice(0, 6).map(([item, k, v]) => Pop.row(`${esc(k)} <small>×${v[2]}</small>`, `${icon(item, "icon sm")} ${rateText(v, UNIT)}`)).join("") +
       (rows.length > 6 ? Pop.note(`+${rows.length - 6} more`) : "") || Pop.note(none(n, side, true))); };
+  const slowNote = (n, side) => { const s = slow(n, side), r = v => `${fmtRate(v)}${BELT ? "" : " m³"}/min`;
+    return s ? Pop.note(`⚠ ${BELT ? `A ${r(s[1])} belt has ${side === "cons" ? "consumers after it that can take" : "producers before it that can make"} ${r(s[0])}` : `${r(s[0])} has to get through a ${r(s[1])} pipe`}`, "warn-text") : ""; };
   const flowTip = (n, side) => { const f = flows(n, side);   // the names in full, each kind of producer or consumer, then the items nothing on it makes
-    return Pop.head(SIDE[side][0], { sub: n[side] && f.map(x => esc(x.item)).join(", ") }) + (f.length ? (n[side] ? sidePop(n, side) : "") + f.filter(x => !x.v).map(x => Pop.item(x.item, `<span class="muted">${none(n, side, true)}</span>`)).join("")
+    return Pop.head(SIDE[side][0], { sub: n[side] && f.map(x => esc(x.item)).join(", ") }) + (side === "cons" ? shortNotes(n) : "") + slowNote(n, side) + (f.length ? (n[side] ? sidePop(n, side) : "") + f.filter(x => !x.v).map(x => Pop.item(x.item, `<span class="muted">${none(n, side, true)}</span>`)).join("")
       : Pop.note(none(n, side, true) + (BELT && side === "prod" ? ": nothing feeding it says what it gives" : ""))); };
-  const RATE = BELT ? BELT_IPM : PIPE_M3, speed = t => `Mk.${t}${Pop.unit(`${fmtNum(RATE[t])} ${UNIT}`)}`;
+  const speed = t => `Mk.${t}${Pop.unit(`${fmtNum(RATE[t])} ${UNIT}`)}`;
   const capTip = n => { const t = Object.keys(n.tiers).map(Number), slow = Math.min(...t), cap = t.find(x => RATE[x] === n.cap);
     return Pop.head("Bottleneck", { sub: n.cap ? "bottlenecks are dashed yellow on the map" : "none on this network" }) +
       (cap > slow ? Pop.row("Slowest bottleneck", speed(cap)) : "") +   // the slowest one may be fine: a manifold's belts into its machines
@@ -129,15 +144,23 @@ function makeNetTab(kind) {
     const c = Logistics.counts || {}, segs = mySegs();
     const len = nets.reduce((a, n) => a + n.len, 0), open = nets.reduce((a, n) => a + n.open, 0);
     const full = list.filter(s => fillOf(s) === "Full").length, fullOn = ui.fill.length === 1 && ui.fill[0] === "Full";
-    const openTile = `<div class="tile click${ui.open.length ? " on" : ""}" data-open title="Show only networks with an end that isn't connected to anything"><div class="t-label">Unconnected ends</div><div class="t-val">${fmtNum(open)}</div>
+    const openTile = `<div class="tile click${ui.open.length ? " on" : ""}" data-open data-tip="Show only networks with an end that isn't connected to anything"><div class="t-label">Unconnected ends</div><div class="t-val">${fmtNum(open)}</div>
         <div class="t-sub">in ${nets.filter(n => n.open).length} networks · click to list them</div></div>`;
-    const fullTile = (label, what) => `<div class="tile click${fullOn ? " on" : ""}" data-fill="Full" title="Show only ${what}"><div class="t-label">${label}</div><div class="t-val">${fmtNum(full)}</div><div class="t-sub">click to list them</div></div>`;
+    const w = nets.map(warns), cnt = f => w.filter(f).length, marked = cnt(x => x.now.length || x.max.length || x.mk || x.tk), over = `over ${noun} capacity`;
+    const warnTile = `<div class="tile click${flagged() ? " on" : ""}${marked ? " warn" : ""}" data-warn data-tip="Networks with a ⚠ in Production or Consumption
+now: its consumers take over a quarter more than its producers make (less doesn't count: the rates are averages that lag)
+max: its consumers can take more than its producers can make
+${over}: a ${noun} carries less than ${BELT ? "the producers before it can make or the consumers after it can take" : "has to get through it"}
+Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠</span> ` : ""}Supply warnings</div><div class="t-val">${fmtNum(marked)}</div>
+        <div class="t-sub">${cnt(x => x.now.length)} now · ${cnt(x => x.max.length)} max<br>${cnt(x => x.mk || x.tk)} ${over}</div></div>`;
+    const fullTile = (label, what) => `<div class="tile click${fullOn ? " on" : ""}" data-fill="Full" data-tip="Show only ${what}"><div class="t-label">${label}</div><div class="t-val">${fmtNum(full)}</div><div class="t-sub">click to list them</div></div>`;
     if (BELT) {
       const boxes = list.filter(s => s.kind === "items" || s.kind === "box");
       const slots = boxes.reduce((a, s) => a + s.slots, 0), used = boxes.reduce((a, s) => a + s.used, 0);
       return `
       <div class="tile"><div class="t-label">Conveyor belts</div><div class="t-val">${fmtNum(segs.length)}</div><div class="t-sub">${km(len)} in ${nets.length} networks</div></div>
       <div class="tile"><div class="t-label">Lifts, splitters &amp; mergers</div><div class="t-val">${fmtNum(Logistics.lifts.length)} <small>lifts</small></div><div class="t-sub">${fmtNum(c.splitters || 0)} splitters · ${fmtNum(c.mergers || 0)} mergers</div></div>
+      ${warnTile}
       ${openTile}
       <div class="tile"><div class="t-label">Storage containers &amp; boxes</div><div class="t-val">${fmtNum(boxes.length)}</div><div class="t-sub">${fmtNum(used)} of ${fmtNum(slots)} slots used${slots ? ` · ${Math.round(used / slots * 100)}%` : ""}</div></div>
       ${fullTile("Full storage", "storage with every slot used")}`;
@@ -150,9 +173,10 @@ function makeNetTab(kind) {
       <div class="tile"><div class="t-label">Pipes</div><div class="t-val">${fmtNum(segs.length)}</div><div class="t-sub">${km(len)} in ${nets.length} networks · ${fmtNum(c.junctions || 0)} junctions</div></div>
       <div class="tile"><div class="t-label">Pumps &amp; valves</div><div class="t-val">${fmtNum(c.pumps || 0)} <small>pumps</small></div>
         <div class="t-sub">${fmtNum(c.valves || 0)} valves${hl ? ` · ${fmtNum(pumps.filter(p => p.flow > 0.5).length)} pumping · ${fmtNum(pumps.reduce((a, p) => a + p.mw, 0))} MW` : ""}</div></div>
-      <div class="tile click${hlOn ? " on" : ""}${bad ? " bad" : problems ? " warn" : ""}" data-hl title="Pipes higher than their pump, extractor, machine or buffer can push the fluid — click to list those networks">
+      <div class="tile click${hlOn ? " on" : ""}${bad ? " bad" : problems ? " warn" : ""}" data-hl data-tip="Pipes higher than their pump, extractor, machine or buffer can push the fluid — click to list those networks">
         <div class="t-label">Head lift problems</div><div class="t-val">${hl ? fmtNum(problems) : "–"}</div>
         <div class="t-sub">${!hl ? "needs the newer FRM build" : problems ? [runs.filter(r => r.sev === "bad").length && `${runs.filter(r => r.sev === "bad").length} too high`, runs.filter(r => r.sev === "warn").length && `${runs.filter(r => r.sev === "warn").length} near limit`, badPumps.length && `${badPumps.length} pump${badPumps.length > 1 ? "s" : ""} without power`].filter(Boolean).join(" · ") + " · click to list" : "every pipe within reach"}</div></div>
+      ${warnTile}
       ${openTile}
       <div class="tile"><div class="t-label">Fluid buffers</div><div class="t-val">${fmtNum(list.length)}</div><div class="t-sub">${Storage.hasBuffers ? `${fmtNum(m3)} of ${fmtNum(cap)} m³ stored` : "needs the newer FRM build"}</div></div>
       ${fullTile("Full buffers", "fluid buffers that are full")}`;
@@ -224,10 +248,10 @@ function makeNetTab(kind) {
     const cols = [
       { key: "prod", label: "Production", num: true, minW: BELT ? 120 : 150, val: r => total(r, "prod", 0), cell: r => flowCell(r, "prod"), tip: r => flowTip(r, "prod"),
         title: `${BELT ? "What is put on this network (belts don't report what is on them, so it is what the buildings feeding it give)" : "The fluid in this network"}, and how much of it its producers make per minute right now; underneath, the max they could make, running non-stop at the clock speeds they are set to. That is not what the ${noun}s can carry: see Tiers and Bottleneck. ${BELT ? "An item that only storage or a station puts on it has no rate. " : ""}Hover a row for each kind of producer; make the column wider for the names in full`,
-        filter: { value: r => carries(r).length ? carries(r) : NOTHING, noun: BELT ? "items" : "fluids", label: v => v === NOTHING ? v : icon(v, "icon sm") + esc(v) } },
+        filter: { value: r => [...(carries(r).length ? carries(r) : [NOTHING]), ...flags(r, "prod")], noun: BELT ? "items" : "fluids", label: itemLabel } },
       { key: "cons", label: "Consumption", num: true, minW: BELT ? 120 : 150, val: r => total(r, "cons", 0), cell: r => flowCell(r, "cons"), tip: r => flowTip(r, "cons"),
         title: `What the consumers ${BELT ? "this network feeds" : "on this network"} take of ${BELT ? "its items" : "its fluid"} per minute right now; underneath, the max they could take, running non-stop at the clock speeds they are set to. ${BELT ? "Storage, stations and sinks have" : "A fluid buffer has"} no rate. Hover a row for each kind of consumer; make the column wider for the names in full`,
-        filter: { value: r => flows(r, "cons").length ? flows(r, "cons").map(x => x.item) : "None", noun: BELT ? "items" : "fluids", label: v => v === "None" ? v : icon(v, "icon sm") + esc(v) } },
+        filter: { value: r => [...(flows(r, "cons").length ? flows(r, "cons").map(x => x.item) : ["None"]), ...flags(r, "cons")], noun: BELT ? "items" : "fluids", label: itemLabel } },
       { key: "feeds", label: "Feeds", minW: 102, val: r => feeds(r),
         filter: { value: r => feeds(r), noun: "feeds", all: () => Object.entries(FEEDS).map(([k, [l, c]]) => ({ value: k, label: `<i class="sw" style="background:${c}"></i> ${l}` })) }, cell: r => { const [l, c] = FEEDS[feeds(r)]; return `<span class="pill" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${l}</span>`; },
         tip: r => FEEDS[feeds(r)][2] && Pop.note(FEEDS[feeds(r)][2], "") },
@@ -310,9 +334,13 @@ function makeNetTab(kind) {
       if (e.target.closest("#" + id("Clear"))) { table.clearFilters(); return; }
       if (e.target.closest("#" + id("StClear"))) { stTable.clearFilters(); return; }
       if (e.target.closest("[data-open]")) { table.setFilter("open", ui.open.length ? [] : ["Has open ends"]); return; }
+      if (e.target.closest("[data-warn]")) { table.setFilter("cons", flagged() ? [] : Object.values(W)); return; }
       if (e.target.closest("[data-hl]")) { table.setFilter("hl", ui.hl.length ? [] : HL_PROBLEMS); return; }
       const f = e.target.closest("[data-fill]"); if (f) { const want = f.dataset.fill; stTable.setFilter("fill", ui.fill.length === 1 && ui.fill[0] === want ? [] : [want]); return; }
     });
+    $(id("Tiles")).addEventListener("mousemove", e => { const t = e.target.closest("[data-tip]"); if (!t) return;   // a tile's popup
+      e.stopPropagation(); cargoPop.dataset.clip = "1";
+      showPopAt(Pop.head(t.querySelector(".t-label").textContent.trim()) + t.dataset.tip.split("\n").map(l => Pop.note(esc(l), "")).join(""), e.clientX, e.clientY); });
     const ROWS = "tr[data-net], tr[data-st], [data-pump]";
     onPick(root, ROWS, ({ dataset: d }) => d.net ? pick("net", d.net) : d.st ? pick("st", d.st) : pick("pump", d.pump));
     for (const el of [table.el, stTable.el, $(id("Side"))]) if (el) {   // hovering a row picks it out on the map
