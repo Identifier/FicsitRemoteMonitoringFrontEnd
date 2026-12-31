@@ -308,7 +308,7 @@ const Power = (() => {
 
   async function pollHistory() {
     try {
-      const range = ui.range, h = await (await fetch(`/hist/power?mins=${range}`, { cache: "no-store" })).json();
+      const range = ui.range, h = await (await live(`/hist/power?mins=${range}`)).json();
       if (range === ui.range) { hist = h; renderCharts(); }   // ignore a reply for a range that's no longer selected
     } catch {}
   }

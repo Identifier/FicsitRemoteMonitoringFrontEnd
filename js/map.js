@@ -228,7 +228,7 @@ const Logistics = {
   async poll() {
     try {
       // ?bg=1: only a page in the background is asking, so the server works the networks out less often
-      const r = await fetch("/logistics" + (document.hidden ? "?bg=1" : ""), { cache: "no-store" }); if (!r.ok) throw 0;
+      const r = await live("/logistics" + (document.hidden ? "?bg=1" : "")); if (!r.ok) throw 0;
       // an old result (nobody was looking, so the server stopped working it out): it is on it now, look again soon
       if (+r.headers.get("X-Age") > 90 && !document.hidden) setTimeout(() => this.poll(), 10000);
       Object.assign(this, await r.json());
@@ -608,7 +608,7 @@ const Hyper = {
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 30000); },
   start() { this.tabs.add(activeTab); runSource(this, 30000); },
   async poll() {
-    try { const r = await fetch("/hypertubes", { cache: "no-store" }); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
+    try { const r = await live("/hypertubes"); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
     catch { return; }
     this.byId = new Map(this.networks.map(n => [n.id, n]));
     this.loaded = true;

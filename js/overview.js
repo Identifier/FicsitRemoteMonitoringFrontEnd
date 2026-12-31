@@ -44,7 +44,7 @@ const Overview = (() => {
   async function slow() { await load(["getSchematics"]); render(); }
   async function powerHist() {
     try {
-      const h = await (await fetch("/hist/power?mins=60", { cache: "no-store" })).json();
+      const h = await (await live("/hist/power?mins=60")).json();
       // the biggest grid; if the live grid list hasn't arrived (or a request failed), the biggest one in the history
       const g = d.getPower && [...d.getPower].sort((a, b) => b.PowerCapacity - a.PowerCapacity)[0];
       const lastCap = k => { const c = h.groups[k].cap; for (let i = c.length - 1; i >= 0; i--) if (c[i] != null) return c[i]; return 0; };

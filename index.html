@@ -756,7 +756,7 @@ function worldToImg(x, y) {
 // stale: the game server isn't answering and server.py handed back the last state it reported ({ at, since } in ms)
 let stale = null;
 async function getJSON(ep, maxAge) {
-  const r = await fetch("/api/" + ep + (maxAge ? "?max_age=" + maxAge : ""), { cache: "no-store" });
+  const r = await live("/api/" + ep + (maxAge ? "?max_age=" + maxAge : ""));
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
   const at = r.headers.get("X-Stale");
