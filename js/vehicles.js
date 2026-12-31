@@ -3,7 +3,7 @@
 
 const Vehicles = (() => {
   const root = $("tab-vehicles");
-  const POLL_MS = 1000;
+  const POLL_MS = LIVE_MS;
   const TYPES = {   // order = filter order; size/shape for map markers; slots = inventory slots (wiki)
     "Factory Cart": { shape: "arrow", size: 7, slots: 1 },
     "Tractor":      { shape: "arrow", size: 8, slots: 25 },
@@ -1026,7 +1026,7 @@ const Vehicles = (() => {
     if (ts.status === "fulfilled") truckStations = fixNames(ts.value);
     if (rs.status === "fulfilled") trainStations = fixNames(rs.value);
     for (const listener of stationListeners) listener();
-  }, 3000, () => activeTab === "power" || showsNetwork());
+  }, LIVE_MS, () => activeTab === "power" || showsNetwork());
   return {
     show() {
       if (!vmap) init();
