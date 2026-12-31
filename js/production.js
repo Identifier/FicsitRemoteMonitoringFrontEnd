@@ -381,7 +381,7 @@ const Production = (() => {
     for (const [key, pts] of byType) map.setPoints(key, pts);
     // the map follows the search and the Machines table's filters: say so when they hide machines
     const all = machines.filter(m => m.loc).length, shown = vm.filter(m => m.loc).length;
-    map.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} machines: the search and the Machines table's filters hide the rest <button class="b">Show all</button>` : "",
+    map.noteHidden(shown, all, "machines", "the search and the Machines table's",
       () => { ui.q = ""; $("pSearch").value = ""; saveUi(); machineTable.clearFilters(); render(); });
     emphasize();
     renderDetail();

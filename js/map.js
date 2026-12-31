@@ -391,7 +391,7 @@ function pipeHeadLift(seg) {
     "";
 }
 
-// The power network on any map: MapView({ powerNet: circuits => bool }) adds power lines, poles, wall outlets,
+// The power network on any map: MapView({ powerNet: (circuits, switch?) => bool }) adds power lines, poles, wall outlets,
 // towers, switches and power storage, keeping the ones whose circuit(s) the filter accepts (all, or one grid).
 // FRM gives poles/storage/buildings a circuit ID and switches two; lines have none, so each line takes the circuit
 // of whatever its ends touch. One shared poll every 30 s.
@@ -453,7 +453,7 @@ const PowerNet = {
     const keep = mv.opts.powerNet, pt = (o, extra) => o.location && { id: o.ID, x: o.location.x, y: o.location.y, z: o.location.z, tab: "power", ...extra };
     for (const k of ["poles", "outlets", "towers"])
       mv.setPoints(k, this.poles.filter(x => x.kind === k && keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: `${x.Name} · ${x.Connections} of ${x.MaxConnections} wires`, tip: () => poleTip(x) })).filter(Boolean));
-    mv.setPoints("switches", this.switches.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
+    mv.setPoints("switches", this.switches.filter(x => keep(x.circuits, x)).map(x => pt(x, { circuits: x.circuits, color: x.IsOn ? POWER_COLOR : "#6b7380",
       label: `${x.SwitchTag || x.Name || "Power Switch"} · ${x.IsOn ? "on" : "off"}${x.Priority >= 0 ? ` · priority ${x.Priority}` : ""}`, tip: () => switchTip(x) })).filter(Boolean));
     mv.setPoints("pstorage", this.storage.filter(x => keep(x.circuits)).map(x => pt(x, { circuits: x.circuits, label: "Power Storage", tab: null, tip: () => pstorageTip(x) })).filter(Boolean));   // (no row anywhere)
     mv.draw();
@@ -1359,6 +1359,10 @@ class MapView {
     el.dataset.html = html; el.innerHTML = html; el.hidden = !html;
     this.layoutLegend();   // the legend sits under the note
     if (!el.dataset.wired) { el.dataset.wired = 1; el.addEventListener("click", e => { if (e.target.closest("button")) this.noteClick?.(); }); }
+  }
+  // the map follows the tab's filters: say so when they hide some of what it shows (hides: which ones they are)
+  noteHidden(shown, all, noun, hides, showAll) {
+    this.setNote(shown < all ? `Showing ${fmtNum(shown)} of ${fmtNum(all)} ${noun}: ${hides} filters hide the rest <button class="b">Show all</button>` : "", showAll);
   }
   resize() {
     const r = this.canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;

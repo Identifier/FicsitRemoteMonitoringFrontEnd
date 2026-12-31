@@ -149,9 +149,10 @@ const SinkTab = (() => {
 
   function placeSinks() {
     if (!map || !data) return;
-    map.setPoints("sinks", rows.map(r => ({ id: r.id, x: r.x, y: r.y, z: r.z, color: r.on ? SINK_COLOR : "var(--bad)", st: r.on ? "on" : "off", tip: () => sinkTip(r) })));
+    const shown = sinkTable.filtered;   // the map shows what the Sinks table does
+    map.setPoints("sinks", shown.map(r => ({ id: r.id, x: r.x, y: r.y, z: r.z, color: r.on ? SINK_COLOR : "var(--bad)", st: r.on ? "on" : "off", tip: () => sinkTip(r) })));
     const seen = new Map();
-    for (const r of rows) for (const f of r.feeds) {
+    for (const r of shown) for (const f of r.feeds) {
       const p = seen.get(f.src) || { id: f.src, x: f.x, y: f.y, z: Production.machine?.(f.src)?.loc?.z, items: new Map(), sinks: new Set() };
       p.items.set(f.item, f); p.sinks.add(r.id); seen.set(f.src, p);
     }
@@ -161,6 +162,7 @@ const SinkTab = (() => {
           : Pop.head(f0.building, { id: shortId(p.id), sub: esc(f0.recipe) }) + Pop.sec("Sends to the sinks") +
             [...p.items.values()].map(f => Pop.item(f.item, `${fmtRate(f.rate)}${Pop.unit(`/min · ${Sink.k(f.rate * f.pts)} pts`)}`)).join("") +
             Pop.sec("Feeds") + [...p.sinks].map(id => Pop.note(esc(rows.find(r => r.id === id)?.name || ""), "")).join(""); } })));
+    map.noteHidden(shown.length, rows.length, "sinks", "the Sinks table's", () => sinkTable.clearFilters());
     if (!framed) { framed = true; map.autoFit(); }   // once: after that the view is the user's
     emphasize();
   }
@@ -187,7 +189,7 @@ const SinkTab = (() => {
     if (r) itemTable.relate({ sink: id, test: () => true, html: `${icon("AWESOME Sink", "icon sm")}<b>${esc(r.name)}</b>` });
     else if (item) sinkTable.relate({ test: x => x.items.some(i => i.item === item), html: `${icon(item, "icon sm")}<b>${esc(item)}</b>` });
     else { itemTable.relate(); sinkTable.relate(); }
-    render(); emphasize();
+    render(); placeSinks();   // (one the filters hide shows while it's selected)
   }
   function pick(id, fromMap = false) {
     tap("sink " + id, { on: () => sel === id, clear: () => select(null), frame: () => map.fitEmphasis(),
@@ -241,7 +243,7 @@ const SinkTab = (() => {
       { key: "on", label: "Power", minW: 70, val: r => r.on ? 1 : 0,
         filter: { value: r => r.on ? "Powered" : "No Power", noun: "", all: () => [{ value: "Powered" }, { value: "No Power" }], ord: true },
         cell: r => r.on ? `<span style="color:var(--ok)">Powered</span>` : `<span class="bad-text">No Power</span>` },
-    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", empty: "No AWESOME Sinks.", onFilter: render,
+    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.sinks", empty: "No AWESOME Sinks.", onFilter: () => { render(); placeSinks(); },
          isSel: r => r.id === sel, rowAttrs: r => `data-sink="${esc(r.id)}" class="${r.id === sel ? "sel" : ""}"` });
     map = new MapView($("skMap"), {
       storeKey: "sk.map", layerMenu: true, world: { on: l => l.group === "Belts" || l.group === "Pipes" },
