@@ -275,7 +275,7 @@ const SinkTab = (() => {
     show() {
       if (!inited) init();
       render(); poll(); pollSinks(); pollHistory(); Logistics.start();
-      if (!timers.length) timers = [every(poll, 5000), every(pollSinks, 60000), every(pollHistory, 15000)];
+      if (!timers.length) timers = [every(poll, LIVE_MS), every(pollSinks, 60000), every(pollHistory, 15000)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };

@@ -9,7 +9,10 @@
 "use strict";
 
 const BACKGROUND_MS = 60000;
+const LIVE_MS = 1000;   // the small lists that change all the time (players, vehicles, power, …); the big ones are asked for less often
 const polls = new Set();
+let pressed = 0;   // when the mouse button or finger that's down went down
+for (const e of ["pointerdown", "pointerup", "pointercancel"]) addEventListener(e, () => { pressed = e === "pointerdown" ? Date.now() : 0; }, true);
 let reading = null;   // the poll that's running, to know what it reads
 
 function every(fn, ms, when, lazy = false) {
@@ -23,8 +26,8 @@ function every(fn, ms, when, lazy = false) {
     p.last = Date.now(); p.reads.clear(); reading = p;
     try { fn(); } finally { reading = null; }
   };
-  // connected, a push comes first and starts the wait again; the timer is for when nothing changed
-  p.arm = (delay = p.wait() * (Live.open ? 1.5 : 1)) => { clearTimeout(p.h); p.h = setTimeout(() => { p.arm(); p.run(); }, delay); };
+  // connected, every change of what it reads is pushed and starts the wait again; the timer is only there to be safe
+  p.arm = (delay = Live.open && p.reads.size ? Math.max(p.wait() * 1.5, 15000) : p.wait()) => { clearTimeout(p.h); p.h = setTimeout(() => { p.arm(); p.run(); }, delay); };
   p.stop = () => { clearTimeout(p.h); polls.delete(p); Live.sync(); };
   polls.add(p); p.arm();
   return p;
@@ -83,12 +86,15 @@ const Live = {
     const reply = { status: head.s, headers: head.h, data }, w = this.asked.get(head.p);
     if (this.pushed(head.p)) this.now.set(head.p, reply);
     if (w) { this.asked.delete(head.p); w.done(reply); return; }
-    for (const p of polls) if (p.reads.has(head.p)) this.due(p);
+    // (one that reads what another poll wants more often than it does itself: no more often than it asks for)
+    const ms = JSON.parse(this.wants)[head.p];
+    for (const p of polls) if (p.reads.has(head.p) && (ms >= p.wait() || Date.now() - p.last > p.wait() * 0.9)) this.due(p);
   },
   // nothing heard for a while, not even that the connection is there (the computer slept, the network changed): a new one
   check() { if (this.open && Date.now() - this.heard > 40000) this.drop(this.ws); if (!document.hidden) this.connect(); },
   // run a poll whose data came in; what it reads tends to come together, so once for all of it
-  due(p) { p.due ||= setTimeout(() => { p.due = 0; if (polls.has(p)) { p.arm(); p.run(); } }, 100); },
+  // (not in the middle of a click: what's under the mouse would be rebuilt, and the click lost)
+  due(p) { p.due ||= setTimeout(() => { p.due = 0; if (Date.now() - pressed < 600) this.due(p); else if (polls.has(p)) { p.arm(); p.run(); } }, 100); },
   pushed(path) { return path in JSON.parse(this.wants); },
   // tell the server what the polls on screen read, and how often they'd fetch it (once they've all had their say)
   sync() {

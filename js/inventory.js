@@ -129,7 +129,7 @@ const InventoryTab = (() => {
   }
 
   return {
-    show() { if (!inited) init(); render(); load(); if (!timer) timer = every(load, 5000); },
+    show() { if (!inited) init(); render(); load(); if (!timer) timer = every(load, LIVE_MS); },
     hide() { stopPoll(timer); timer = null; },
   };
 })();
