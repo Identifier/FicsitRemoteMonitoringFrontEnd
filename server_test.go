@@ -152,6 +152,22 @@ func TestBottleneck(t *testing.T) {
 			t.Errorf("%s: %d networks, bottleneck %v, want %v", c.name, len(nets), got, c.want)
 		}
 	}
+	// which sides of it are faster, and how fast
+	for _, c := range []struct {
+		name, kind string
+		want       []int
+		segs       []Obj
+	}{
+		{"before", "belt", []int{5, 0}, []Obj{b("3", "z", "a", ""), b("5", "a", "", "z")}},
+		{"after", "belt", []int{0, 5}, []Obj{b("3", "a", "", "z"), b("5", "z", "a", "")}},
+		{"both", "belt", []int{4, 6}, []Obj{b("2", "m", "a", "c"), b("4", "a", "", "m"), b("6", "c", "m", "")}},
+		{"none", "belt", nil, []Obj{b("5", "a", "", "z"), b("5", "z", "a", "")}},
+		{"pipe trunk", "pipe", []int{2, 2}, []Obj{p("1", "mid", "cross2", "cross"), p("2", "in", "", "cross"), p("2", "on", "cross2", "")}},
+	} {
+		if out, _, _ := networks(c.kind, c.segs, joiners, nil, nil, nil, nil); fmt.Sprint(out[0].FS) != fmt.Sprint(c.want) {
+			t.Errorf("%s: faster pieces %v, want %v", c.name, out[0].FS, c.want)
+		}
+	}
 	// … or a belt that carries less than the machines before it can make or the ones after it can take
 	buildings := []building{{'p', "Miner Mk.3", "miner", box{}}, {'o', "Storage Container", "store", box{}}, {'p', "Smelter", "s1", box{}}, {'p', "Smelter", "s2", box{}}, {'p', "Smelter", "s3", box{}}, {'p', "Smelter", "small", box{}}}
 	gives := map[string][]string{"miner": {"Ore"}, "store": {"Ore"}}
