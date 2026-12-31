@@ -650,7 +650,7 @@ const Power = (() => {
               <div class="seg-group right"><span id="wRange"></span></div></div>
             <div class="w-pb"><div class="w-graphs"><div id="wChart"></div><div id="wBatt"></div></div><div class="w-battpanel" id="wBattPanel"></div></div></section>
           <section class="card w-gens" id="wGensCard"><div class="card-head"><h2>Generators &amp; switches</h2><span class="hint" id="wUnitCount"></span>
-              <button class="b" id="wUnitClear">Clear filters</button></div>
+              <button class="b clear" id="wUnitClear">Clear filters</button></div>
             <div class="table-wrap dtw tall" id="wUnits"></div></section>
           <div class="w-row">
           <section class="card w-layout" id="wLayoutCard"><div class="card-head"><h2>Grid layout</h2><span class="hint" id="wLayoutHint"></span></div>
