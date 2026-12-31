@@ -16,9 +16,9 @@ const Overview = (() => {
   }
   async function fast() {
     await load(["getPower", "getSessionInfo", "getSpaceElevator", "getHUBTerminal", "getResourceSink", "getTradingPost"]);
+    if (d.getPower) PowerNet.setGrids(d.getPower);
     render();
   }
-  // machines and items: the copy server.py's history recorder takes every 15 s does (these replies are the biggest FRM has)
   const extractors = () => Production.pollExtractors();   // for the machine popups' extractor history
   // ---- Logistics card: belts and pipes, tiers, unconnected ends (data from the shared /logistics fetch)
   function renderLogistics() {
@@ -271,7 +271,7 @@ const Overview = (() => {
     show() {
       if (!map) init();
       fast().then(powerHist); extractors(); slow(); Logistics.start(); VehSrc.need(); FactorySrc.need(); Players.need();
-      if (!timers.length) timers = [every(fast, 3000), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
+      if (!timers.length) timers = [every(fast, LIVE_MS), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };
