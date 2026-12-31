@@ -382,6 +382,8 @@ const Power = (() => {
       ...groups.map(g => ({ v: String(g.CircuitGroupID), label: `${g.FuseTriggered ? "⚠ " : ""}${esc(gridName(g))}` }))],
       o => o.v === String(grid().CircuitGroupID)));
     for (const b of $("wGrids").querySelectorAll("button")) b.setAttribute("aria-describedby", "wGridTip");
+    const seg = $("wGrids").querySelector(".seg");   // a selector that's new on screen starts with the chosen grid in the middle, as far as it scrolls
+    if (seg?.offsetParent && !seg.centred) { seg.centred = true; seg.scrollLeft = segArrow(seg); }
     paintGridPickerHover();   // setSeg rewrites classes; keep the map-hover highlight
   }
 
@@ -575,8 +577,8 @@ const Power = (() => {
     const coverage = hist.coverage ? (g.all ? hist.coverage.all : hist.coverage.groups[String(g.CircuitGroupID)] || []) : undefined;
     const s = (key, name, color, extra) => ({ key, name, color, values: h ? h[key] : [], ...extra });
     chart.update({ t: hist.t, tMin, tMax, coverage, host, interval: hist.interval, series: [
-      s("cap", "Capacity", "var(--s2)"), s("prod", "Production", "var(--produce)"),
-      s("cons", "Consumption", "var(--consume)", { area: true }), s("max", "Max consumption", "var(--s4)", { dash: true }),
+      s("cap", "Capacity", "var(--s3)"), s("prod", "Production", "var(--s1)"),
+      s("cons", "Consumption", "var(--s2)", { area: true }), s("max", "Max consumption", "var(--s4)", { dash: true }),
     ] });
     $("wBatt").style.display = g.BatteryCapacity > 0 ? "" : "none";
     if (g.BatteryCapacity > 0) battChart.update({ t: hist.t, tMin, tMax, coverage, host, interval: hist.interval, yMax: g.BatteryCapacity,
