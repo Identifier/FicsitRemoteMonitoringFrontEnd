@@ -359,7 +359,7 @@ const pct = v => v == null || isNaN(v) ? "–" : `${Math.round(v)}%`;
 const bar = (frac, color) => `<span class="fill"><i style="width:${Math.max(0, Math.min(1, frac)) * 100}%;background:${color || "var(--accent)"}"></i></span>`;
 
 // a search box's ×: shown while something is typed in it, emptying it on a click (index.html)
-const CLEAR_X = `<button class="x" aria-label="Clear this search" data-tip="Clear this search">×</button>`;
+const CLEAR_X = `<button class="x" aria-label="Clear this search" data-tip="Clear this search"></button>`;
 
 // sortable table with resizable columns, used by every tab.
 // cols = [{ key, label, title?, num?, val(row) -> sort value, cell(row) -> html, cls?, minW?, fitContent?,
@@ -481,7 +481,7 @@ class DataTable {
     this.chipped();
   }
   chipped() {   // (its text may count rows, so it's kept up to date)
-    const html = this.rel ? `<span class="rel-name">${typeof this.rel.html === "function" ? this.rel.html() : this.rel.html}</span><button class="x" aria-label="Remove this filter" data-tip="Show all rows again">×</button>` : "";
+    const html = this.rel ? `<span class="rel-name">${typeof this.rel.html === "function" ? this.rel.html() : this.rel.html}</span><button class="x" aria-label="Remove this filter" data-tip="Show all rows again"></button>` : "";
     if (this.chip && this.chip.html !== html) this.chip.innerHTML = this.chip.html = html;
   }
   listed(r) { return this.passes(r) && (!this.rel || this.isSel(r) || !!this.rel.test(r)); }
