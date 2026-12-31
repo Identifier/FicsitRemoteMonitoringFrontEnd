@@ -193,6 +193,16 @@ func TestLive(t *testing.T) {
 		t.Fatalf("sent again though nothing changed: %+v", h)
 	}
 
+	p.send(`{"sub":{"/logistics":60000}}`)
+	p.next(1500 * time.Millisecond) // (what the last subscription had due)
+	logi.Lock()
+	set(big + "3}")
+	logi.Unlock()
+	feedNow("/logistics")
+	if _, s, ok := p.next(3 * time.Second); !ok || s != big+"3}" {
+		t.Fatal("a new result waits for the page's next turn")
+	}
+
 	p, _ = openLive(t, srv, srv.URL)
 	p.send(`{"sub":{"/logistics":1000}}`)
 	p.next(3 * time.Second)

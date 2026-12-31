@@ -378,7 +378,7 @@ func frm(ep string, maxAge float64) reply {
 }
 
 // A running machine's productivity now and then reads 0 for a single tick, and its rates with it. With hundreds of
-// machines a poll in thirty or so has one, which would show as stopped until the next poll (a minute, in /logistics).
+// machines a poll in thirty or so has one, which would show as stopped until the next poll.
 // zeroIDs: by endpoint, the producing machines at 0 in its last answer. One that's there again really is at 0 (just
 // built, say).
 var zeroIDs = map[string]map[string]bool{"getFactory": {}, "getExtractor": {}}

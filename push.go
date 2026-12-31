@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,7 +217,6 @@ func (f *feed) run(path string) {
 			continue
 		}
 		rep := liveFetch(path)
-		age, _ := strconv.Atoi(rep.headers["X-Age"])
 		now := time.Now()
 		feedMu.Lock()
 		for c, s := range f.subs {
@@ -229,11 +227,20 @@ func (f *feed) run(path string) {
 			if s.next = s.next.Add(s.every); s.next.Before(now) {
 				s.next = now.Add(s.every)
 			}
-			if again := now.Add(10 * time.Second); age > 90 && s.next.After(again) {
-				s.next = again // an old result (see logistics): it's being worked out now
-			}
 		}
 		feedMu.Unlock()
+	}
+}
+
+// feedNow: path has something new for the pages that want it (what the server works out by itself, see logistics)
+func feedNow(path string) {
+	feedMu.Lock()
+	defer feedMu.Unlock()
+	if f := feeds[path]; f != nil {
+		for _, s := range f.subs {
+			s.next = time.Now()
+		}
+		wake(f.wake)
 	}
 }
 
