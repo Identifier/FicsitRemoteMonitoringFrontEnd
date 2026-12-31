@@ -30,8 +30,8 @@
   /* wrap as one block below the logo/tabs before the live clock is pushed down */
   .stats { display: flex; gap: 18px; flex-wrap: wrap; flex: 0 1 auto; min-width: min-content; font-variant-numeric: tabular-nums; }
   .stat b { font-size: 16px; margin-right: 4px; }
-  .stat.fuse-cycle { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
-  .stat.fuse-cycle:hover { background: var(--accent-dim); }
+  .stat[role=button] { cursor: pointer; border-radius: 3px; padding: 2px 4px; margin: -2px -4px; }
+  .stat[role=button]:hover { background: var(--accent-dim); }
   .conn-box { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-block: -4px; }
   .hdr-btns { display: flex; gap: 6px; }
   .hdr-btns button[hidden] { display: none; }
@@ -884,11 +884,41 @@ function setConn(ok, msg) {
 // header height, for tabs laid out to fit one screen (CSS var --hdr)
 const setHdr = () => document.documentElement.style.setProperty("--hdr", document.querySelector("header").offsetHeight + "px");
 new ResizeObserver(setHdr).observe(document.querySelector("header"));   // stats can wrap the header
+const tabMods = () => ({ overview: Overview, production: Production, power: Power, belts: BeltsTab, pipes: PipesTab, vehicles: Vehicles, sink: SinkTab, progression: Progression, inventory: InventoryTab });
+// Links into a tab, and the statuses at the top: all of them are [data-go] = the tab, with data-f = one of its filters and data-id = what
+// to select there (see the tab's `link`). A status on its own tab works that filter's control: on, or off again. From another tab the
+// link sets the tab up to show what it's about and nothing else: its filters, search and selection are cleared, the link's own put in
+// place and in view, and the map frames it, switching on the layers it's on (once the tab has its data).
+//   link = { filter(f), reset(), ready(f, id): is the data in?, select(id), map(), target(f, id): [{ x, y, layer }] on the map }
+const goLink = (tab, f, id) => ` data-go="${tab}"${f ? ` data-f="${f}"` : ""}${id != null ? ` data-id="${esc(id)}"` : ""}`;
+const goStat = (tab, f, tip) => `${goLink(tab, f)} role="button" data-tip="${tip || (tab === activeTab ? "Click to show only these, again to show all" : `Click to show them on the ${TABS[tab]} tab`)}"`;
+let going = null, shown;   // the link being followed, until its tab has the data to land on · the open tab's first fetch
+function goTo(tab, f, id) {
+  const to = tabMods()[tab].link, root = $("tab-" + tab);
+  if (tab === activeTab) return to.filter(f);
+  showTab(tab);
+  const go = going = { tab, id };
+  to.reset(); if (f) to.filter(f);
+  for (const el of root.querySelectorAll(".dtw")) el.scrollTop = 0;
+  const land = () => {
+    if (going !== go) return;   // on to somewhere else already
+    if (!to.ready(f, id)) return void setTimeout(land, 200);
+    going = null;
+    to.map().unpick();
+    if (id) to.select(id);
+    for (const seg of root.querySelectorAll(".seg")) seg.scrollLeft = segArrow(seg);
+    to.map().show(to.target(f, id));
+  };
+  shown.then(land);
+}
+const newTab = e => e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;   // the browser's own ways to open a link
+onPick(document, "[data-go]", ({ dataset: d }, e) => { if (!newTab(e)) goTo(d.go, d.f, d.id); });
+document.addEventListener("click", e => { if (e.target.closest("a[data-go]") && !newTab(e)) e.preventDefault(); });
 function showTab(tab, back) {   // back: the browser's Back or Forward brought us here
   tab = OLD_TABS[tab] || tab;
   if (!TABS[tab]) tab = "overview";
   MapView.carry(tab);   // the new tab's map keeps the same spot and zoom
-  activeTab = tab;
+  activeTab = tab; going = null;
   try { localStorage.setItem("ft.tab", tab); } catch {}
   // each tab is a step Back can retrace (not the first one shown, nor a hash that had to be put right)
   if (location.hash.slice(1) !== tab) window.history[back || !location.hash ? "replaceState" : "pushState"](null, "", "#" + tab);
@@ -898,9 +928,8 @@ function showTab(tab, back) {   // back: the browser's Back or Forward brought u
   for (const s of document.querySelectorAll(".stats[data-for]")) s.hidden = s.dataset.for !== tab;
   setHdr();
   hideCargoPop();
-  const mods = { overview: Overview, production: Production, power: Power, belts: BeltsTab, pipes: PipesTab, vehicles: Vehicles, sink: SinkTab, progression: Progression, inventory: InventoryTab };
   setExpanded(null);   // leaving a tab closes any full-screen panel
-  for (const [k, m] of Object.entries(mods)) k === tab ? m.show() : m.hide();
+  for (const [k, m] of Object.entries(tabMods())) k === tab ? shown = Promise.resolve(m.show()) : m.hide();
   setHdr();   // again: showing the tab may have filled in its stats, in the same breath (no resize to observe)
   addExpanders();
   Resize.scan();   // drag handles between the panels this tab just built

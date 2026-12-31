@@ -349,7 +349,7 @@ const Power = (() => {
     const tot = k => groups.reduce((a, x) => a + x[k], 0);
     $("statsPower").innerHTML = `<span class="stat"><b>${fmtNum(tot("PowerConsumed"))}</b>MW used</span><span class="stat"><b>${fmtNum(tot("PowerCapacity"))}</b>MW capacity</span>` +
       (groups.length > 1 ? `<span class="stat"><b>${groups.length}</b>grids</span>` : "") +
-      (groups.some(x => x.FuseTriggered) ? `<span class="stat fuse-cycle" style="color:var(--bad)" data-fuse-cycle role="button" title="Click to show the next tripped grid"><b>⚠</b>fuse tripped</span>` : "");
+      (groups.some(x => x.FuseTriggered) ? `<span class="stat" style="color:var(--bad)" data-fuse-cycle role="button" title="Click to show the next tripped grid"><b>⚠</b>fuse tripped</span>` : "");
     $("wFuse").style.display = g.FuseTriggered ? "block" : "none";
     $("wFuse").textContent = `⚠ ${g.all ? groups.filter(x => x.FuseTriggered).map(gridName).join(", ") : gridName(g)}: the fuse has tripped — everything on it is off. Reset it at any power pole or generator (and fix the overload first: consumption ${fmtNum(g.PowerConsumed)} MW vs present capacity ${fmtNum(g.PowerCapacity)} MW).`;
   }
@@ -828,7 +828,18 @@ const Power = (() => {
     ui.range = range; saveUi(); render(); pollHistory();
   }
 
+  // f: what the generators need seeing to (fuel or water, full waste); id: a grid
+  const STUCK = { fuel: ["nofuel", "lowfuel", "nowater"], waste: ["wastefull"] };
+  const link = { map: () => map, select: selectGrid,
+    reset() { unitTable.clearFilters(); select(null); selectGrid("all"); },
+    filter: f => unitTable.toggleFilter("status", STUCK[f].map(k => G_STATUS[k].label)),
+    ready: (f, id) => loaded && (!id || groups.some(g => String(g.CircuitGroupID) === id)),
+    target(f) {   // those generators, or what's on the grid
+      const at = (f ? ["gens"] : ["gens", "use", "switches"]).flatMap(k => map.points[k] || []).filter(p => inGrid(p.circuits)).map(p => ({ ...p.ip, layer: p.layer }));
+      return f || !at.length ? at : [...at, { ...at[0], layer: "wires" }];
+    } };
   return {
+    link, STUCK,
     genPop,   // the Overview map's generator hover
     genOutput, // calculates the output of a generator (depends on type)
     genStatus, // returns the status of a generator
@@ -836,14 +847,14 @@ const Power = (() => {
     show() {
       if (!chart) init();
       PowerNet.need();   // the switch and pole tables use the shared power network
-      poll(); pollDetail(); pollHistory(); pollSinkValues();
+      pollHistory(); pollSinkValues();
       timer = timer || every(poll, POLL_MS);
       detailTimer = detailTimer || every(pollDetail, DETAIL_MS);
       histTimer = histTimer || every(pollHistory, 5000);
       sinkTimer = sinkTimer || every(pollSinkValues, 300000);
+      return Promise.all([poll(), pollDetail()]);
     },
     hide() { hoverGridId = null; paintGridPickerHover(); hideGridTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },
     gridLabel,
-    selectGrid,
   };
 })();

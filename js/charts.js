@@ -74,15 +74,15 @@ function setRows(el, rows) {
 }
 
 // Presses on things a refresh may rebuild or move: what was pressed counts, wherever it is by the time the button is
-// let go. Not for a drag, nor for a button, link or box inside it. fn gets the pressed element.
+// let go. Not for a drag, nor for a button, link or box inside it. fn gets the pressed element, and the event.
 function onPick(el, sel, fn) {
   let down = null;
   const hit = e => { const h = e.target.closest(sel), own = e.target.closest("button, a, input, label"); return h && (!own || own === h || !h.contains(own)) ? h : null; };
   el.addEventListener("pointerdown", e => { const h = e.button === 0 && hit(e); down = h ? { h, x: e.clientX, y: e.clientY } : null; });
   el.addEventListener("pointercancel", () => { down = null; });
-  el.addEventListener("pointerup", e => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) fn(d.h); });
+  el.addEventListener("pointerup", e => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) fn(d.h, e); });
   el.addEventListener("mousedown", e => { if (e.detail > 1 && hit(e)) e.preventDefault(); });   // a double click isn't for selecting text
-  el.addEventListener("click", e => { const h = !e.detail && hit(e); if (h) fn(h); });   // keyboard
+  el.addEventListener("click", e => { const h = !e.detail && hit(e); if (h) fn(h, e); });   // keyboard
 }
 
 // What hovering in el lit up goes dark when the pointer leaves, and when it clicks or scrolls, until it next moves: a finger's tap
@@ -452,8 +452,14 @@ class DataTable {
   fset(c, v) { if (c.filter.set) c.filter.set(v); else this.f[c.key] = v; }
   // set a column's filter from outside (a tile, a toolbar button…)
   setFilter(key, v) { const c = this.cols.find(x => x.key === key); this.fset(c, v); if (c._input) c._input.value = v || ""; this.filtersChanged(); }
+  // a dropdown filter set to just these values, or off if it is already (a tile, a status): the list from its top
+  toggleFilter(key, want) {
+    const now = this.fget(this.all.find(c => c.key === key)) || [];
+    this.setFilter(key, now.length === want.length && want.every(v => now.includes(v)) ? [] : want); this.el.scrollTop = 0;
+  }
   filtersChanged(hold = false) {
     try { this.storeKey && localStorage.setItem(this.storeKey + ".f", JSON.stringify(this.f)); } catch {}
+    if (!this.rows) return;   // no data yet: its first rows come filtered
     this.render(this.rows, hold); this.onFilter && this.onFilter();
   }
   // does a row pass every column filter (except `skip`, used to count a dropdown's own options)?

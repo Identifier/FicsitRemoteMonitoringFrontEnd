@@ -291,8 +291,8 @@ const Production = (() => {
         `<div class="t-label">Average productivity</div><div class="t-val">${pct(avgEff)}</div><div class="t-sub">${bar(avgEff / 100, "var(--s1)")}across active machines</div>`) +
       tile("mw", "Sort machines by power draw, highest first", `<div class="t-label">Power draw</div><div class="t-val">${fmtNum(mw)} <small>MW</small></div><div class="t-sub">machines and extractors</div>`) +
       tile("short", "Show only items in shortfall", `<div class="t-label">Items in shortfall</div><div class="t-val">${shorts} <small>of ${items.size}</small></div><div class="t-sub">consumed faster than produced</div>`);
-    $("statsProd").innerHTML = `<span class="stat"><b>${machines.length}</b>machines</span><span class="stat" style="color:var(--ok)"><b>${active}</b>working</span>` +
-      `<span class="stat muted"><b>${machines.length - active}</b>stopped</span><span class="stat"><b>${pct(avgEff)}</b>avg productivity</span>`;
+    $("statsProd").innerHTML = `<span class="stat"><b>${machines.length}</b>machines</span><span class="stat" style="color:var(--ok)"${goStat("production", "working")}><b>${active}</b>working</span>` +
+      `<span class="stat muted"${goStat("production", "stopped")}><b>${machines.length - active}</b>stopped</span><span class="stat"><b>${pct(avgEff)}</b>avg productivity</span>`;
   }
 
 
@@ -361,6 +361,7 @@ const Production = (() => {
       ${recipeList(it.name)}`;
   }
 
+  const layerOf = m => GAME_BUILDINGS.includes(m.building) ? "b:" + m.building : "b:Other";   // its layer on the map
   function render() {
     if (!loaded) return;
     renderTiles(); renderChips();
@@ -374,8 +375,7 @@ const Production = (() => {
     $("pMachCount").textContent = `${machineTable.shown.length} of ${machines.length}`;
     const byType = new Map(map.layers.filter(l => l.key.startsWith("b:")).map(l => [l.key, []]));
     for (const m of vm) if (m.loc) {
-      const key = byType.has("b:" + m.building) ? "b:" + m.building : "b:Other";
-      byType.get(key).push({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: M_STATUS[m.status].color, st: m.status,
+      byType.get(layerOf(m)).push({ id: m.id, x: m.loc.x, y: m.loc.y, z: m.loc.z, color: M_STATUS[m.status].color, st: m.status,
         label: `${m.building}${m.recipe ? " · " + m.recipe : ""} · ${M_STATUS[m.status].label}` });
     }
     for (const [key, pts] of byType) map.setPoints(key, pts);
@@ -585,14 +585,20 @@ const Production = (() => {
     onLeave($("pMachines"), () => map.highlight(null));
   }
 
+  const link = { map: () => map, filter: tileAction, ready: () => loaded,   // (its filters are the tiles')
+    reset() { TILE_ACTS.all.run(); ui.q = ""; $("pSearch").value = ""; itemTable.clearFilters(); machineTable.clearFilters(); },
+    // the machines listed; items (f = short): the machines producing and consuming them
+    target: f => { const its = f === "short" && visibleItems();
+      return machineTable.filtered.filter(m => m.loc && (!its || its.some(i => relation(m, i.name)))).map(m => ({ ...worldToImg(m.loc.x, m.loc.y), layer: layerOf(m) })); } };
   return {
-    snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: byId,   // the Overview map uses the same machine hover
+    link, snapshot, isShort, M_STATUS, WORKING, fuelPicker, machinePop, RECIPE_BUILDINGS, pollExtractors, machine: byId,   // the Overview map uses the same machine hover
     show() {
       if (!itemTable) init();
-      poll(); pollHistory();
+      pollHistory();
       timer = timer || every(poll, POLL_MS);
       if (!this.histTimer) { pollExtractors(); this.histTimer = every(() => { pollHistory(); pollExtractors(); }, 15000); }
       if (!recipeTimer) { pollRecipes(); recipeTimer = every(pollRecipes, 300000); }   // unlocks change rarely
+      return poll();
     },
     hide() { stopPoll(timer); stopPoll(this.histTimer); stopPoll(recipeTimer); timer = this.histTimer = recipeTimer = null; },
   };

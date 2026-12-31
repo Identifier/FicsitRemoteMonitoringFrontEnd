@@ -1434,6 +1434,12 @@ class MapView {
   }
   // a tab's one-time framing once its data has loaded: skipped if the map was opened on a spot from another tab
   autoFit(how = () => this.fit()) { this.readyAt ??= performance.now(); if (!this.handedOver) how(); }
+  // where a link led (goTo): these places, [{ x, y, layer }], with the layers they're on switched on
+  show(at) {
+    const off = this.layers.filter(l => !l.on && at.some(p => p.layer === l.key)).map(l => [l.key, true]);
+    if (off.length) this.setLayers(Object.fromEntries(off));
+    this.handedAt = performance.now(); this.fitBox(at, 60, true);
+  }
   fitWorld(animate = false) { this.fitBox([{ x: 0, y: 0 }, { x: IMG, y: IMG }], 6, animate); }
   // player button (right of Whole map): a click selects a player and a double click follows them, as on their arrow. Each click
   // goes on to the next one — online first, then A-Z — and from the last one to nobody; right-click goes the other way

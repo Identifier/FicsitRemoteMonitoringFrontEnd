@@ -273,11 +273,17 @@ const SinkTab = (() => {
     inited = true;
   }
 
+  const link = { map: () => map, ready: () => data,
+    reset() { itemTable.clearFilters(); sinkTable.clearFilters(); select(null); },
+    filter: () => sinkTable.toggleFilter("on", ["No Power"]),
+    target: () => sinkTable.filtered.map(r => ({ ...worldToImg(r.x, r.y), layer: "sinks" })) };
   return {
+    link,
     show() {
       if (!inited) init();
-      render(); poll(); pollSinks(); pollHistory(); Logistics.start();
+      render(); poll(); pollHistory(); Logistics.start();
       if (!timers.length) timers = [every(poll, 5000), every(pollSinks, 60000), every(pollHistory, 15000)];
+      return pollSinks();
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };
