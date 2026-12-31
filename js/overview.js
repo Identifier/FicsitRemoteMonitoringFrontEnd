@@ -108,7 +108,7 @@ const Overview = (() => {
     }
     for (const kind of ["belt", "pipe"]) {   // other bottlenecks and unconnected ends, on the Belts and Pipes tabs
       const slow = Logistics.networks.filter(n => n.kind === kind && n.cap && !short.has(n.id)).length;
-      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a slow ${kind} in a faster line`, kind + "s", "slow");
+      if (slow) add("info", `${slow} ${kind} network${slow > 1 ? "s have" : " has"} a ${kind} slower than the ${kind}s around it`, kind + "s", "slow");
       const nets = Logistics.networks.filter(n => n.kind === kind && n.open), ends = nets.reduce((a, n) => a + n.open, 0);
       if (ends) add("info", `${ends} ${kind} end${ends === 1 ? " isn't" : "s aren't"} connected to anything (${nets.length} network${nets.length > 1 ? "s" : ""})`, kind + "s", "open");
     }

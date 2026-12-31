@@ -228,9 +228,10 @@ const Power = (() => {
     if (!s || name) unitTable.relate(name && unitTable.rows?.some(test) && { test, html: `${icon(name, "icon sm")}<b>${esc(name)}</b>` });
     render();
   }
-  function pick(s, fromMap = false) {
-    tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => select(null),
-      pick: () => { select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
+  let led = false;   // the grid shown is that of a generator or switch clicked on the map (again: back to all grids, as for a pole)
+  function pick(s, fromMap = false, gid = null) {
+    tap("power " + JSON.stringify(s), { on: () => same(sel, s), clear: () => { select(null); if (led) selectGrid("all"); },
+      pick: () => { if (gid != null && String(ui.grid) !== String(gid)) { selectGrid(String(gid)); led = true; } select(s); if (fromMap) unitTable.reveal(r => r.id === s.id); },
       frame: () => { if (s.kind === "sw") map.locate(s.id); else { preview = null; emphasize(); map.fitEmphasis(); } } });   // a switch itself, not all it feeds
   }
   // a switch, ringed like anything selected, and its two sides
@@ -748,9 +749,9 @@ const Power = (() => {
     ], { sortKey: "status", storeKey: "pw.unitSort", empty: "Nothing matches the filters.", onFilter: () => { renderUnits(grid()); emphasize(); },
          isSel: r => sel?.id === r.id, rowAttrs: r => `data-${r.kind === "gen" ? "gid" : "sw"}="${esc(r.id)}" class="${sel?.id === r.id ? "sel" : ""}"` });
 
-    const gridIdOf = p => {
-      for (const c of p?.circuits || []) { const g = PowerNet.gridOf(c); if (g) return g.CircuitGroupID; }
-      return null;
+    const gridIdOf = p => {   // (none for a switch between two grids: showing one would fade the other)
+      const ids = new Set((p?.circuits || []).map(c => PowerNet.gridOf(c)?.CircuitGroupID).filter(g => g != null));
+      return ids.size === 1 ? [...ids][0] : null;
     };
     map = new MapView($("wMap"), {
       // the selected grid only: its generators and consumers, and its part of the power network
@@ -775,8 +776,8 @@ const Power = (() => {
           if (gid != null) pickGrid(String(gid));
           return gid != null;
         }
-        if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true);
-        else if (p.layer === "switches") pick({ kind: "sw", id: p.id }, true);
+        if (p.layer === "gens") pick({ kind: "gen", id: p.id }, true, gridIdOf(p));
+        else if (p.layer === "switches") pick({ kind: "sw", id: p.id }, true, gridIdOf(p));
         else return false;   // a consumer has no row here: nothing is selected (a machine goes to Production, see MapView.click)
         return true;
       },
@@ -812,7 +813,7 @@ const Power = (() => {
 
   function selectGrid(grid) {
     if (String(ui.grid) === String(grid)) return;
-    ui.grid = grid; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
+    ui.grid = grid; led = false; saveUi(); render(); renderCharts(); map?.draw(); showGridChip();
   }
   // a grid was clicked, in the list or as a pole on the map: selected like anything else (again: back to all grids), a double click centres the map on it
   function pickGrid(v) {

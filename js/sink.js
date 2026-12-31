@@ -149,10 +149,12 @@ const SinkTab = (() => {
 
   function placeSinks() {
     if (!map || !data) return;
-    const shown = sinkTable.filtered;   // the map shows what the Sinks table does
+    // the map shows what both tables do: the sinks listed, of the items listed (a selected one always), and what feeds them those
+    const all = Sink.byItem(rows), its = new Set(all.filter(i => itemTable.passes(i)).map(i => i.item)), any = its.size === all.length;
+    const shown = sinkTable.filtered.filter(r => any || r.id === sel || r.items.some(i => its.has(i.item)));
     map.setPoints("sinks", shown.map(r => ({ id: r.id, x: r.x, y: r.y, z: r.z, color: r.on ? SINK_COLOR : "var(--bad)", st: r.on ? "on" : "off", tip: () => sinkTip(r) })));
     const seen = new Map();
-    for (const r of shown) for (const f of r.feeds) {
+    for (const r of shown) for (const f of r.feeds) if (any || r.id === sel || its.has(f.item)) {
       const p = seen.get(f.src) || { id: f.src, x: f.x, y: f.y, z: Production.machine?.(f.src)?.loc?.z, items: new Map(), sinks: new Set() };
       p.items.set(f.item, f); p.sinks.add(r.id); seen.set(f.src, p);
     }
@@ -162,7 +164,7 @@ const SinkTab = (() => {
           : Pop.head(f0.building, { id: shortId(p.id), sub: esc(f0.recipe) }) + Pop.sec("Sends to the sinks") +
             [...p.items.values()].map(f => Pop.item(f.item, `${fmtRate(f.rate)}${Pop.unit(`/min · ${Sink.k(f.rate * f.pts)} pts`)}`)).join("") +
             Pop.sec("Feeds") + [...p.sinks].map(id => Pop.note(esc(rows.find(r => r.id === id)?.name || ""), "")).join(""); } })));
-    map.noteHidden(shown.length, rows.length, "sinks", "the Sinks table's", () => sinkTable.clearFilters());
+    map.noteHidden(shown.length + seen.size, rows.length + new Set(rows.flatMap(r => r.feeds.map(f => f.src))).size, "sinks and machines", "the tables'", () => { itemTable.clearFilters(); sinkTable.clearFilters(); });
     if (!framed) { framed = true; map.autoFit(); }   // once: after that the view is the user's
     emphasize();
   }
@@ -227,7 +229,7 @@ const SinkTab = (() => {
       { key: "srcs", label: "Machines", num: true, minW: 74, title: "Machines producing it, and the recipes they use", val: r => r.srcs.size,
         cell: r => `${r.srcs.size}<br><span class="muted sub">${esc([...r.recipes].join(", "))}</span>` },
       { key: "sinks", label: "Sinks", num: true, minW: 56, val: r => r.sinks.size, cell: r => r.sinks.size },
-    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: render,
+    ], { sortKey: "ptsMin", dir: -1, storeKey: "sk.items", empty: "Nothing traced into the sinks.", onFilter: () => { render(); placeSinks(); },
          key: r => r.item, isSel: r => r.item === selItem, rowAttrs: r => `data-item="${esc(r.item)}" class="${r.item === selItem ? "sel" : ""}"` });
     sinkTable = new DataTable($("skSinks"), [
       { key: "name", label: "Sink", minW: 170, val: r => r.name, filter: { text: r => r.name },

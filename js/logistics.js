@@ -53,14 +53,15 @@ function makeNetTab(kind) {
   let slowSrc = null, slowOf = new Map();
   const warnOf = new WeakMap(), warns = n => {
     if (slowSrc !== mySegs()) { slowSrc = mySegs(); slowOf = new Map();
-      for (const s of BELT ? [...slowSrc, ...Logistics.lifts] : slowSrc) for (const k of ["mk", "tk"]) if (s[k]) { const o = slowOf.get(s.n) || slowOf.set(s.n, {}).get(s.n);
-        if (!(o[k]?.[0] - o[k]?.[1] >= s[k] - RATE[s.t])) o[k] = [s[k], RATE[s.t]]; } }
+      for (const s of BELT ? [...slowSrc, ...Logistics.lifts] : slowSrc) for (const k of ["mk", "tk", "fs"]) if (s[k]) { const o = slowOf.get(s.n) || slowOf.set(s.n, {}).get(s.n), gap = x => k === "fs" ? -x.t : x[k] - RATE[x.t];
+        if (!o[k] || gap(o[k]) < gap(s)) o[k] = s; } }
     return warnOf.get(n) || warnOf.set(n, { ...netShort(n), ...slowOf.get(n.id) }).get(n); };
   const slow = (n, side) => warns(n)[BELT && side === "cons" ? "tk" : "mk"];
   const flags = (n, side) => { const w = warns(n); return side === "prod" ? w.mk ? [W.cap] : [] : [w.now.length && W.now, w.max.length && W.max, (w.mk || w.tk) && W.cap].filter(Boolean); };
-  const SLOWER = `⚠ Slow ${noun} in a faster line`, slower = n => n.cap && !warns(n).mk && !warns(n).tk;   // the other bottlenecks
+  // the Bottleneck filter: what its bottlenecks are slower than (those too slow for the machines first)
+  const SLOWER = `Slower than other ${noun}s`, BN_VALUES = ["Slower than machines", SLOWER, "None"], bnOf = n => { const w = warns(n); return BN_VALUES[w.mk || w.tk ? 0 : n.cap ? 1 : 2]; };
   const flagged = () => !!table?.f.cons?.length && table.f.cons.every(v => v[0] === "⚠");   // the Consumption filter lists the marked networks (the tile)
-  const itemLabel = v => v[0] === "⚠" ? `<span class="warn-text">${v}</span>` : v === NOTHING || v === "None" ? v : icon(v, "icon sm") + esc(v);
+  const itemLabel = v => v[0] === "⚠" ? `<span class="warn-text">${v}</span>` : v === NOTHING ? v : icon(v, "icon sm") + esc(v);
   const flowCell = (n, side) => { const f = flows(n, side), max = total(n, side, 1), w = warns(n), c = side === "cons";   // two lines whatever it carries: every icon, the names as far as they fit, and the rate now; then the max
     return (f.length ? `<span class="with-icon cut">${f.slice(0, 3).map(x => icon(x.item, "icon sm")).join("")}${c && w.now.length ? WARN : ""}<span>${esc(f.map(x => x.item).join(", "))}</span>${max ? fmtRate(total(n, side, 0)) + (BELT ? "" : " m³") : ""}</span>` : `<span class="muted">–</span><br>`) +
       `<span class="muted sub">${max ? `${slow(n, side) || c && w.max.length ? WARN + " " : ""}max ${fmtRate(max)}${BELT ? "" : " m³"}/min` : none(n, side)}</span>`; };
@@ -68,14 +69,13 @@ function makeNetTab(kind) {
   const sidePop = (n, side) => { const f = netSide(n, side), rows = f.flatMap(x => x.kinds.map(([k, v]) => [x.item, k, v])).sort((a, b) => b[2][1] - a[2][1]);
     return Pop.sec(SIDE[side][1] + (rows.length ? NOW_MAX : "")) + (rows.slice(0, 6).map(([item, k, v]) => Pop.row(`${esc(k)} <small>×${v[2]}</small>`, `${icon(item, "icon sm")} ${rateText(v, UNIT)}`)).join("") +
       (rows.length > 6 ? Pop.note(`+${rows.length - 6} more`) : "") || Pop.note(none(n, side, true))); };
-  const slowNote = (n, side) => { const s = slow(n, side), r = v => `${fmtRate(v)}${BELT ? "" : " m³"}/min`;
-    return s ? Pop.note(`⚠ ${BELT ? `A ${r(s[1])} belt has ${side === "cons" ? "consumers after it that can consume" : "producers before it that can produce"} ${r(s[0])}` : `${r(s[0])} has to get through a ${r(s[1])} pipe`}`, "warn-text") : ""; };
+  const slowNote = (s, i) => s ? Pop.note(`⚠ A ${noun}'s ${slowWhy(s, BELT)[i]}`, "warn-text") : "";   // i: which of its reasons
   const flowTip = (n, side) => { const f = flows(n, side);   // the names in full, each kind of producer or consumer, then the items nothing on it makes
-    return Pop.head(SIDE[side][0], { sub: n[side] && f.map(x => esc(x.item)).join(", ") }) + (side === "cons" ? shortNotes(n) : "") + slowNote(n, side) + (f.length ? (n[side] ? sidePop(n, side) : "") + f.filter(x => !x.v).map(x => Pop.item(x.item, `<span class="muted">${none(n, side, true)}</span>`)).join("")
+    return Pop.head(SIDE[side][0], { sub: n[side] && f.map(x => esc(x.item)).join(", ") }) + (side === "cons" ? shortNotes(n) : "") + slowNote(slow(n, side), BELT && side === "cons" ? 1 : 0) + (f.length ? (n[side] ? sidePop(n, side) : "") + f.filter(x => !x.v).map(x => Pop.item(x.item, `<span class="muted">${none(n, side, true)}</span>`)).join("")
       : Pop.note(none(n, side, true) + (BELT && side === "prod" ? ": nothing feeding it says what it gives" : ""))); };
   const speed = t => `Mk.${t}${Pop.unit(`${fmtNum(RATE[t])} ${UNIT}`)}`;
-  const capTip = n => { const t = Object.keys(n.tiers).map(Number), slow = Math.min(...t), cap = t.find(x => RATE[x] === n.cap);
-    return Pop.head("Bottleneck", { sub: n.cap ? "bottlenecks are dashed yellow on the map" : "none on this network" }) +
+  const capTip = n => { const w = warns(n), t = Object.keys(n.tiers).map(Number), slow = Math.min(...t), cap = t.find(x => RATE[x] === n.cap);
+    return Pop.head("Bottleneck", { sub: n.cap ? "bottlenecks are dashed yellow on the map" : "none on this network" }) + slowNote(w.mk, 0) + slowNote(w.tk, 1) + slowNote(w.fs, 2) +
       (cap > slow ? Pop.row("Slowest bottleneck", speed(cap)) : "") +   // the slowest one may be fine: a manifold's belts into its machines
       Pop.row(`Slowest ${noun} on the network`, speed(slow)) + Pop.row(`Fastest ${noun} on the network`, speed(Math.max(...t))) +
       sidePop(n, "prod") + sidePop(n, "cons"); };
@@ -232,6 +232,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
     const tl = $(id("Tiles")), html = tiles(nets, list);
     if (tl.html !== html) tl.innerHTML = tl.html = html;   // only when they change: rebuilt tiles swallow a click that is under way
     under();
+    const on = nets.filter(passes).length + list.filter(stPasses).length;
+    map.noteHidden(on, nets.length + list.length, BELT ? "belt networks and storage" : "pipe networks and fluid buffers", "the tables'", () => { table.clearFilters(); stTable.clearFilters(); });
     if (nets.length) table.render(nets);
     if (Storage.loaded) stTable.render(list);
     $(id("Clear")).disabled = !table.hasFilters();
@@ -284,8 +286,8 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
         tip: r => Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
       { key: "tiers", label: "Tiers", minW: BELT ? 108 : 100, title: `The ${noun}s on this network by tier. Hover a row for what each tier carries`, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `${tierName(t)} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => lines(tiers(r).map(([t, c], i, a) => tierName(t) + (a.length > 1 ? ` ×${fmtNum(c)}` : ""))), tip: r => Pop.head("Tiers", { sub: "pieces · each carries" }) + tiers(r).map(([t, c]) => Pop.row(tierName(t), `×${fmtNum(c)} · ${fmtNum(RATE[t])}${Pop.unit(UNIT)}`)).join("") },
-      { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: r => [capText(r), slower(r) && SLOWER], noun: "", label: itemLabel }, tip: capTip,
-        title: `What its slowest piece that is too slow carries. A piece is too slow if it has to carry all that a faster one does${BELT ? ", or carries less than the producers before it can produce or the consumers after it can consume. Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count unless a machine consumes more than its belt carries" : ", or carries less than has to get through it from the producers at one side to the consumers at the other. A slow pipe off a junction into a machine doesn't count"}. Hover a row for more`,
+      { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: bnOf, noun: "", all: () => BN_VALUES.map((value, ord) => ({ value, ord })) }, tip: capTip,
+        title: `What its slowest piece that is too slow carries. A piece is too slow if it is slower than one before or after it whose whole load it carries${BELT ? ", or carries less than the producers before it can produce or the consumers after it can consume. Belts may get slower after a splitter and faster after a merger, so a manifold's slow belts into its machines don't count unless a machine consumes more than its belt carries" : ", or carries less than has to get through it from the producers at one side to the consumers at the other. A slow pipe off a junction into a machine doesn't count"}. Hover a row for more`,
         val: r => r.cap || 0, cell: r => r.cap ? capText(r) : `<span class="muted">none</span>` },
       { key: "open", label: "Open\nends", num: true, fitContent: true,
         filter: { value: r => r.open ? "Has open ends" : "None", noun: "", get: () => ui.open, set: v => { ui.open = v; saveUi(); },

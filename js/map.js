@@ -319,6 +319,11 @@ function drawLogistics(mv, keep, hi, hover) {
 
 // tooltip for a belt / pipe: the piece itself, then its whole network
 const BELT_IPM = { 1: 60, 2: 120, 3: 270, 4: 480, 5: 780, 6: 1200 }, PIPE_M3 = { 1: 300, 2: 600 };
+// why a piece is a bottleneck: [mk, tk, fs] (see the server), each a line or ""
+const slowWhy = (s, belt) => { const v = x => `${fmtRate(x)}${belt ? "" : " m³"}/min`, R = belt ? BELT_IPM : PIPE_M3, than = `${v(R[s.t])} is slower than`, [a, b] = s.fs || [];
+  return [s.mk ? `${than} the ${v(s.mk)} ${belt ? "the producers before it can produce" : "that has to get through it"}` : "",
+    s.tk ? `${than} the ${v(s.tk)} the consumers after it can consume` : "",
+    a || b ? `${than} ${!belt ? `${v(R[a || b])} ${a && b ? "around" : "next to"}` : a === b ? `${v(R[a])} around` : [a && `${v(R[a])} before`, b && `${v(R[b])} after`].filter(Boolean).join(" and ")} it` : ""]; };
 function netTooltip(n, seg) {
   if (!n) return "";
   const lift = seg?.h != null, belt = n.kind === "belt", t = seg?.t, unit = belt ? "items/min" : "m³/min";
@@ -329,10 +334,7 @@ function netTooltip(n, seg) {
                   color: belt ? BELT_COLOR[t] || BELT_COLOR[1] : PIPE_COLOR[t] || PIPE_COLOR[1] }) +
     (run && run.src ? !run.src.on ? Pop.why("bad", "Pump has no power: 0 m head lift")
       : Pop.why(seg.hl === "bad" ? "bad" : "serious", `Too high: piece at ${fmtNum(seg.z, 1)} m, fluid reaches ${fmtNum(run.ceil, 1)} m <small>(−${fmtNum(Math.max(0, seg.z - run.ceil), 1)} m)</small>`) : "") +
-    (seg?.mk ? Pop.why("serious", belt ? `Bottleneck: the producers before it can produce ${fmtRate(seg.mk)} items/min`
-      : `Bottleneck: ${fmtRate(seg.mk)} m³/min has to get through it, from the producers at one side to the consumers at the other`) : "") +
-    (seg?.tk ? Pop.why("serious", `Bottleneck: the consumers after it can consume ${fmtRate(seg.tk)} items/min`) : "") +
-    (seg?.bn && !seg.mk && !seg.tk ? Pop.why("serious", `Bottleneck: it has to carry all that a faster ${belt ? "belt" : "pipe"} does`) : "") +
+    (seg?.bn ? slowWhy(seg, belt).filter(Boolean).map(w => Pop.why("serious", `Bottleneck: ${w}`)).join("") : "") +
     Pop.sec("This piece") + Pop.row("Carries up to", belt ? `${fmtNum(BELT_IPM[t])}${Pop.unit("items/min")}` : `${fmtNum(PIPE_M3[t])}${Pop.unit("m³/min")}`) +
     (lift ? Pop.row("Lifts", `${fmtNum(seg.h, 1)}${Pop.unit("m " + (seg.up ? "up" : "down"))}`) : "") +
     (!belt && seg?.c != null ? (seg.fl ? Pop.item(seg.fl, `${Math.round(seg.c * 100)}%${Pop.unit("full")}`) : Pop.row("Holds", "empty")) +
@@ -1484,14 +1486,15 @@ class MapView {
     if (p.id == null) return;
     const arrow = ARROWS.includes(p.layer), pick = p => {
       this.stopFollow();
-      this.picked = { id: p.id, layer: p.layer };   // (the tab's own selection stays: a player is who, not what)
-      this.playerButton(); this.draw();
+      this.setPicked({ id: p.id, layer: p.layer });   // (the tab's own selection stays: a player is who, not what)
     };
     tap("mark " + p.id, { on: () => this.picked?.id === p.id, clear: () => next ? pick(next) : this.unpick(),
       frame: () => this.locate(p.id, arrow), pick: () => pick(p) });
   }
   // nobody is picked any more, or followed
-  unpick() { this.stopFollow(); if (this.picked) { this.picked = null; this.playerButton(); this.draw(); } }
+  unpick() { this.stopFollow(); if (this.picked) this.setPicked(null); }
+  get picked() { return MapView.picked; }   // the same player on every map
+  setPicked(p) { MapView.picked = p; for (const m of MapView.all) m.playerButton(); this.draw(); }
   // fly to a point; follow: and then stay on it as it moves (its layer is turned on if needed)
   locate(id, follow) {
     const p = this.find(id); if (!p) return;

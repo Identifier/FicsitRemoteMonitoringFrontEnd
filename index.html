@@ -109,6 +109,7 @@
   .f-active, button.b.clear:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
   .f-input:not(:placeholder-shown) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-dim); padding-right: 26px; }   /* something is typed in it: it's filtering */
   .f-multi { text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .f-multi > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .f-multi::after { content: "▾"; color: var(--muted); }
 
   .popover { position: fixed; z-index: 20; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
@@ -791,7 +792,7 @@ function showPopAt(html, x, y) {
 //  - anything with data-tip="…" or title="…": its lines, a tile's under its label
 //  - any text shortened with "…" (table cells and headers, bar labels, tiles, phase names): in full
 // The maps have their own richer hover popups, so they're skipped.
-const CLIPPABLE = ".clamp, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
+const CLIPPABLE = ".clamp, .f-multi > span, .rel-name, table.dt td, table.dt th, tr.sort-row th, .hb-label, .t-sub, .t-label, .step span, .glist .g-name, .lc-legend span";
 // what's cut, in full: as it is where it's cut (its icons, a line each), with nothing to drag or click
 const popFull = el => { const c = el.cloneNode(true); for (const x of c.querySelectorAll(".rz, .arrow, button, input")) x.remove(); return `<div class="row pop-full"><div>${c.innerHTML}</div></div>`; };
 let popAt = null;   // where the mouse last moved
@@ -904,7 +905,6 @@ function goTo(tab, f, id) {
     if (going !== go) return;   // on to somewhere else already
     if (!to.ready(f, id)) return void setTimeout(land, 200);
     going = null;
-    to.map().unpick();
     if (id) to.select(id);
     for (const seg of root.querySelectorAll(".seg")) seg.scrollLeft = segArrow(seg);
     to.map().show(to.target(f, id));

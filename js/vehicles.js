@@ -475,6 +475,7 @@ const Vehicles = (() => {
     link(); sampleFlow(rows);
     table.render(vehicles); stTable.render(rows);
     shownSt = new Set(stTable.filtered.map(r => r.id));
+    vmap?.noteHidden(visible().length + shownSt.size, vehicles.length + rows.length, "vehicles and stations", "the tables'", () => { table.clearFilters(); stTable.clearFilters(); });
     // (how many of them are the selection's, once its filter is taken off: while it's on, they're all the table lists)
     $("vCount").textContent = count(table, vehicles) + (selSt && !table.rel ? ` · ${table.shown.filter(relV).length} stop there` : "");
     $("sCount").textContent = count(stTable, rows) + (selId && !stTable.rel ? ` · ${stTable.shown.filter(relS).length} on its route` : "");
