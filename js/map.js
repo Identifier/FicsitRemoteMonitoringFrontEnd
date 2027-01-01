@@ -163,6 +163,7 @@ function playerTip(p) {
 // of /logistics (the server works out the networks). opts.highlight() -> network id(s) draws those networks on top.
 const BELT_COLOR = { 1: "#4d6a85", 2: "#5d89b3", 3: "#6fa6dc", 4: "#8fc0f1", 5: "#b6d6f7", 6: "#dfecfb" };   // faster = brighter
 const PIPE_COLOR = { 1: "#2dd4bf", 2: "#99f6e4" };   // teal, drawn as hollow tubes; belts are solid blue lines
+const PICK_EDGE = "#fa9549", HOVER_EDGE = "rgba(250,149,73,.5)";   // map rings: this orange at full strength, or 50% while hovered
 const BN_SWATCH = "background:repeating-linear-gradient(90deg,#f2c14e 0 5px,transparent 5px 8px)";   // the bottlenecks' yellow dashes
 // (always: a layer that's on to start with on every map. The bottlenecks' dashes go on the tiers that show, on(key), so they come with the belts and pipes wherever those are switched on)
 const logisticsLayers = (keep, on) => [
@@ -280,12 +281,12 @@ function drawLogistics(mv, keep, hi, hover) {
       }
     }
   };
-  for (const id of hi) {                        // picked: orange edge, original belt / pipe colours inside
+  for (const id of hi) {                        // picked: solid orange edge, original belt / pipe colours inside
     const belts = Logistics.belts.filter(b => b.n === id), pipes = Logistics.pipes.filter(b => b.n === id);
-    outline(belts, "#fa9549", w); outline(pipes, "#fa9549", w * 2.2);
+    outline(belts, PICK_EDGE, w); outline(pipes, PICK_EDGE, w * 2.2);
     native(belts, BELT_COLOR, w); native(pipes, PIPE_COLOR, w * 2.2);
   }
-  for (const id of hover) if (id != null && !hi.includes(id)) outline(netSegs(id), "#ffffff", w);   // under the mouse, or lit
+  for (const id of hover) if (id != null && !hi.includes(id)) outline(netSegs(id), HOVER_EDGE, w);   // under the mouse, or lit: faint like a hovered marker's ring
   // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
   // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
   const set = k => mv.layers.find(l => l.key === k)?.on;
@@ -294,7 +295,7 @@ function drawLogistics(mv, keep, hi, hover) {
     if (!mv.isOn(key)) continue;
     const all = Logistics[kind + "s"].filter(b => is(b) && keep(b) && set(kind + b.t));
     // like every other piece: faint while another network is picked, and edged in the picked or hovered network's colour
-    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), "#ffffff"], [all.filter(b => hi.includes(b.n)), "#fa9549"]]) {
+    for (const [segs, edge] of [[all.filter(b => !hi.includes(b.n) && !hover.includes(b.n)), ""], [all.filter(b => hover.includes(b.n) && !hi.includes(b.n)), HOVER_EDGE], [all.filter(b => hi.includes(b.n)), PICK_EDGE]]) {
       if (!segs.length) continue;
       ctx.globalAlpha = edge || !hi.length ? 1 : 0.35;
       if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width + 7; ctx.beginPath(); path(segs); ctx.stroke(); }
@@ -313,7 +314,7 @@ function drawLogistics(mv, keep, hi, hover) {
       if (q.x < -10 || q.y < -10 || q.x > mv.canvas.clientWidth + 10 || q.y > mv.canvas.clientHeight + 10) continue;
       const on = hi.includes(l.n) || hover.includes(l.n);
       ctx.globalAlpha = hi.length && !on ? 0.4 : 1;
-      const edge = on ? (hi.includes(l.n) ? "#fa9549" : "#ffffff") : "";
+      const edge = on ? (hi.includes(l.n) ? PICK_EDGE : HOVER_EDGE) : "";
       if (edge && bn) {   // a bottleneck stays yellow inside its network's edge, like the dashed belts
         ctx.strokeStyle = edge; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(q.x - r - 2.5, q.y - r - 2.5, r * 2 + 5, r * 2 + 5, r * 0.35 + 2.5); ctx.stroke();
       }
