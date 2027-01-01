@@ -265,13 +265,27 @@ function drawLogistics(mv, keep, hi, hover) {
       }
     }
   }
-  const outline = (id, color) => {   // a whole network: dark casing + coloured line on top
-    const segs = [...Logistics.belts, ...Logistics.pipes].filter(b => b.n === id);
-    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = w + 5; ctx.beginPath(); path(segs); ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = w + 2; ctx.beginPath(); path(segs); ctx.stroke();
+  const netSegs = id => [...Logistics.belts, ...Logistics.pipes].filter(b => b.n === id);
+  const outline = (segs, color, width) => {   // a whole network: dark casing + coloured line on top
+    ctx.globalAlpha = 1; ctx.strokeStyle = "rgba(13,16,19,.9)"; ctx.lineWidth = width + 5; ctx.beginPath(); path(segs); ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width + 2; ctx.beginPath(); path(segs); ctx.stroke();
   };
-  for (const id of hi) outline(id, "#fa9549");                  // picked
-  for (const id of hover) if (id != null && !hi.includes(id)) outline(id, "#ffffff");   // under the mouse, or lit
+  const native = (segs, colors, width) => {   // put the tier colours back inside a picked network's outline
+    for (const t of Object.keys(colors)) {
+      const tier = segs.filter(b => b.t === +t);
+      if (!tier.length) continue;
+      ctx.globalAlpha = 1; ctx.strokeStyle = colors[t]; ctx.lineWidth = width; ctx.beginPath(); path(tier); ctx.stroke();
+      if (colors === PIPE_COLOR) {   // hollow tube: a dark core down the middle
+        ctx.globalAlpha = 0.85; ctx.strokeStyle = "#0d1013"; ctx.lineWidth = Math.max(0.8, width * 0.38); ctx.beginPath(); path(tier); ctx.stroke();
+      }
+    }
+  };
+  for (const id of hi) {                        // picked: orange edge, original belt / pipe colours inside
+    const belts = Logistics.belts.filter(b => b.n === id), pipes = Logistics.pipes.filter(b => b.n === id);
+    outline(belts, "#fa9549", w); outline(pipes, "#fa9549", w * 2.2);
+    native(belts, BELT_COLOR, w); native(pipes, PIPE_COLOR, w * 2.2);
+  }
+  for (const id of hover) if (id != null && !hi.includes(id)) outline(netSegs(id), "#ffffff", w);   // under the mouse, or lit
   // dashed: bottlenecks (pieces slower than another whose whole load they carry), and pipe pieces above their head lift;
   // each has its own layer, and shows on the tiers that are switched on (set(): also while the legend lights up just that layer)
   const set = k => mv.layers.find(l => l.key === k)?.on;
