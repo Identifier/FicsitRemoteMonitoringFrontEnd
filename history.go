@@ -14,8 +14,8 @@ import (
 
 const (
 	keepS       = 24 * 3600
-	powerEveryS = 5
-	prodEveryS  = 15
+	powerEveryS = powerHistoryS
+	prodEveryS  = productionHistoryS
 	saveEveryS  = 60
 	hostGapS    = 45 // recorder rows further apart than this: this server wasn't running (FRM timing out can delay one 15 s or more)
 )
@@ -580,7 +580,7 @@ func (h *History) prodJSON(mins float64) map[string]any {
 	return map[string]any{"session": session, "interval": prodEveryS * step, "t": ts, "items": itemsOut, "gen": gen}
 }
 
-// recorder: power every 5 s, production / extractors / sink points every 15 s, saved every minute.
+// recorder: power every powerHistoryS, production / extractors / sink points every productionHistoryS (rates.go), saved every minute.
 func recorder(stop <-chan struct{}) {
 	var lastProd, lastSave time.Time
 	for {

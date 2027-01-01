@@ -106,6 +106,8 @@ func route(w http.ResponseWriter, r *http.Request) {
 		default:
 			sendValue(w, r, hist.sinkJSON(mins))
 		}
+	case p == "/js/rates.js":
+		pageRates(w, r)
 	case p == "/update/status":
 		sendValue(w, r, upd.status(isLocal(r)))
 	case p == "/" || p == "/index.html" || p == "/items.json" || p == "/map.avif" || jsPath.MatchString(p) || imgPath.MatchString(p):

@@ -260,7 +260,7 @@ const Overview = (() => {
     show() {
       if (!map) init();
       fast().then(powerHist); extractors(); slow(); Logistics.start(); VehSrc.need(); FactorySrc.need(); Players.need();
-      if (!timers.length) timers = [every(fast, LIVE_MS), every(extractors, 15000), every(slow, 60000), every(powerHist, 15000)];
+      if (!timers.length) timers = [every(fast, LIVE_MS), every(extractors, RATES.productionHistory), every(slow, RATES.milestones), every(powerHist, RATES.productionHistory)];
     },
     hide() { timers.forEach(stopPoll); timers = []; },
   };

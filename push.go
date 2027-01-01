@@ -31,7 +31,7 @@ import (
 
 const (
 	pingEvery    = 15 * time.Second
-	minPush      = time.Second
+	minPush      = time.Second / 4
 	maxLivePaths = 100 // a page has about 40
 )
 

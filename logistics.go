@@ -19,22 +19,22 @@ import (
 // connected ends straight above each other (a conveyor lift) form one network. A network feeds "production" if any
 // end sits at a machine or extractor and "power" if at a generator; other buildings it reaches are listed by name.
 // Only while someone is looking: getBelts / getPipes are big and FRM answers them on the game thread (a short hitch
-// on the server: 0.3 and 0.15 s in a factory with 3,000 belts), so it's every minute for a page showing them, every 5
-// minutes for one in the background, else never. Pages with a connection get each result as soon as it's there (feedNow).
+// on the server: 0.3 and 0.15 s in a factory with 3,000 belts), so it's every beltsS / pipesS (rates.go) for a page
+// showing them, every beltsBackgroundS for one in the background, else never. Pages with a connection get each result as soon as it's there (feedNow).
 
 const (
-	logiEveryS   = 60
-	logiBgEveryS = 300
-	logiIdleS    = 90 // (a page asks at least once a minute)
+	logiEveryS   = min(beltsS, pipesS) // (the slower of the two comes from the cache in between)
+	logiBgEveryS = beltsBackgroundS
+	logiIdleS    = max(10, logiEveryS*1.5) // nobody has asked for this long: nobody is looking
 )
 
 var logi struct {
 	sync.Mutex
-	json         *Body
-	t, tried     time.Time // last result, last try
-	fg, bg       time.Time // last asked by a page showing them / one in the background
-	wake         chan struct{}
-	everComputed bool
+	json     *Body
+	t, tried time.Time // last result, last try
+	fg, bg   time.Time // last asked by a page showing them / one in the background
+	wake     chan struct{}
+	failed   bool // the last try
 }
 
 func init() { logi.wake = make(chan struct{}, 1) }
@@ -48,11 +48,11 @@ func since(t time.Time) float64 {
 
 // logisticsDue (logi locked)
 func logisticsDue() bool {
-	if since(logi.tried) < 10 { // working on it, or FRM just failed: don't hammer it
+	if logi.failed && since(logi.tried) < 10 { // FRM just failed: don't hammer it
 		return false
 	}
 	age := since(logi.t)
-	return (since(logi.fg) < logiIdleS && age >= logiEveryS-5) || (since(logi.bg) < logiIdleS && age >= logiBgEveryS-5)
+	return (since(logi.fg) < logiIdleS && age >= logiEveryS*fresh) || (since(logi.bg) < max(90, logiIdleS) && age >= logiBgEveryS*fresh)
 }
 
 var pipeFlow = map[int]float64{1: 300, 2: 600}                                // m³/min per pipe tier (wiki)
@@ -1186,7 +1186,7 @@ func fetchAll(maxAge float64, eps ...string) (map[string][]Obj, error) {
 }
 
 func computeLogistics() ([]byte, error) {
-	d, err := fetchAll(10, "getFactory", "getExtractor", "getGenerators", "?getFluidBuffer", "getStorageInv", "getPowerUsage",
+	d, err := fetchAll(-1, "getFactory", "getExtractor", "getGenerators", "?getFluidBuffer", "getStorageInv", "getPowerUsage",
 		"getBelts", "getLifts", "getSplitterMerger", "getPump", "getPipes", "getPipeJunctions",
 		"?getTruckStation", "?getDroneStation", "?getTrainStation")
 	if err != nil {
@@ -1404,7 +1404,7 @@ func logisticsWorker() {
 	for {
 		select {
 		case <-logi.wake:
-		case <-time.After(logiEveryS * time.Second):
+		case <-time.After(secs(logiEveryS)): // (from the end of the last round: FRM gets a break in between)
 		}
 		logi.Lock()
 		// FRM down: the last result still stands, nothing new to work out
@@ -1417,10 +1417,11 @@ func logisticsWorker() {
 			continue
 		}
 		b, err := computeLogistics()
-		if err != nil {
-			continue // FRM down or loading: keep the last result
-		}
 		logi.Lock()
+		if logi.failed = err != nil; err != nil { // FRM down or loading: keep the last result
+			logi.Unlock()
+			continue
+		}
 		logi.json, logi.t = newBody(b), time.Now()
 		logi.Unlock()
 		feedNow("/logistics")

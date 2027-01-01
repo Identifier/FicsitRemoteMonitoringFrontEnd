@@ -1,6 +1,6 @@
 // Every repeating fetch goes through every(), so the page goes easy on the game server (FRM answers most calls on
 // the game thread):
-//  - a page in the background (another browser tab, minimised window) polls at most once a minute;
+//  - a page in the background (another browser tab, minimised window) polls at most every RATES.background;
 //  - a poll with a when() test is skipped while nothing on screen needs it (the power network with no power map open);
 //  - wakePolls() catches up whatever fell behind as soon as it's needed again (page shown, tab switched).
 // The charts don't mind the slow-down: their history is recorded by server.py, not by the page.
@@ -8,8 +8,8 @@
 // timer only fetches when there's no connection to push over.
 "use strict";
 
-const BACKGROUND_MS = 60000;
-const LIVE_MS = 1000;   // the small lists that change all the time (players, vehicles, power, …); the big ones are asked for less often
+const BACKGROUND_MS = RATES.background;   // (rates.go has every rate)
+const LIVE_MS = RATES.live;   // the small lists that change all the time (players, vehicles, power, …); the big ones are asked for less often
 const polls = new Set();
 let pressed = 0;   // when the mouse button or finger that's down went down
 for (const e of ["pointerdown", "pointerup", "pointercancel"]) addEventListener(e, () => { pressed = e === "pointerdown" ? Date.now() : 0; }, true);

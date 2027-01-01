@@ -4,7 +4,7 @@
 "use strict";
 
 const Power = (() => {
-  const POLL_MS = LIVE_MS, DETAIL_MS = 5000;
+  const POLL_MS = LIVE_MS, DETAIL_MS = RATES.machines;
   const RANGES = [["10m", 10], ["1h", 60], ["6h", 360], ["24h", 1440]];
   const G_STATUS = {
     fuse:    { label: "Fuse tripped", color: "var(--bad)", title: "The grid's fuse blew; reset it at a power pole or generator" },
@@ -147,7 +147,7 @@ const Power = (() => {
     p.Equipment.filter(e => /HoverPack/i.test(e?.ClassName || "") && e.PowerInfo?.CircuitID >= 0)
       .map(e => ({ ID: `Hoverpack_${p.ID}`, Name: "Hoverpack", ClassName: e.ClassName, PlayerName: p.Name, location: p.location, PowerInfo: e.PowerInfo })));
   async function pollDetail() {
-    const [g, u, p, pl] = await Promise.allSettled([getJSON("getGenerators"), getJSON("getPowerUsage"), Production.snapshot(20), getJSON("getPlayer")]);
+    const [g, u, p, pl] = await Promise.allSettled([getJSON("getGenerators"), getJSON("getPowerUsage"), Production.snapshot(), getJSON("getPlayer")]);
     if (p.status === "fulfilled") { fuelScale = p.value.items.fuelScale || new Map(); machines = p.value.machines; }
     else machines = null;
     if (g.status === "fulfilled") { fuelOf = Production.fuelPicker(g.value); gens = g.value.map(fromGen); }
@@ -156,7 +156,7 @@ const Power = (() => {
   }
   async function pollSinkValues() {
     try {
-      const list = await getJSON("getSinkList", 300);
+      const list = await getJSON("getSinkList");
       sinkValues = new Map(list.map(x => [x.Name, x.Points]));
       sinkStatus = "ready";
     } catch (e) { sinkValues = null; sinkStatus = "unavailable"; }
@@ -849,8 +849,8 @@ const Power = (() => {
       pollHistory(); pollSinkValues();
       timer = timer || every(poll, POLL_MS);
       detailTimer = detailTimer || every(pollDetail, DETAIL_MS);
-      histTimer = histTimer || every(pollHistory, 5000);
-      sinkTimer = sinkTimer || every(pollSinkValues, 300000);
+      histTimer = histTimer || every(pollHistory, RATES.powerHistory);
+      sinkTimer = sinkTimer || every(pollSinkValues, RATES.recipes);
       return Promise.all([poll(), pollDetail()]);
     },
     hide() { hoverGridId = null; paintGridPickerHover(); hideGridTip(); [timer, detailTimer, histTimer, sinkTimer].forEach(stopPoll); timer = detailTimer = histTimer = sinkTimer = null; },

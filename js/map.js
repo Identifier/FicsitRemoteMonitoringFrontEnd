@@ -223,8 +223,8 @@ const LOGI_KEYS = new Set(["belt1", "belt2", "belt3", "belt4", "belt5", "belt6",
 const Logistics = {
   belts: [], lifts: [], pipes: [], networks: [], counts: {}, headlift: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => LOGI_KEYS.has(k),
-  attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, 60000); },
-  start() { this.tabs.add(activeTab); runSource(this, 60000); },   // a tab that uses the networks (tables, Overview cards)
+  attach(mv) { this.maps.add(mv); this.push(mv); runSource(this, RATES.logistics); },
+  start() { this.tabs.add(activeTab); runSource(this, RATES.logistics); },   // a tab that uses the networks (tables, Overview cards)
   async poll() {
     try {
       // ?bg=1: only a page in the background is asking, so the server works the networks out less often
@@ -396,7 +396,7 @@ function pipeHeadLift(seg) {
 // The power network on any map: MapView({ powerNet: (circuits, switch?) => bool }) adds power lines, poles, wall outlets,
 // towers, switches and power storage, keeping the ones whose circuit(s) the filter accepts (all, or one grid).
 // FRM gives poles/storage/buildings a circuit ID and switches two; lines have none, so each line takes the circuit
-// of whatever its ends touch. One shared poll every 30 s.
+// of whatever its ends touch. One shared poll.
 const POWER_COLOR = "#f2d64e";
 const powerLayers = keep => [
   { key: "wires", group: "Power network", label: "Power lines", swatch: `background:${POWER_COLOR};height:2px`, count: () => PowerNet.wires.filter(w => keep(w.circuits)).length },
@@ -410,8 +410,8 @@ const POWER_KEYS = new Set(["wires", "poles", "outlets", "towers", "switches", "
 const PowerNet = {
   wires: [], poles: [], switches: [], storage: [], things: [], usage: [], generators: [], groupOf: new Map(), maps: new Set(), listeners: new Set(), timer: null,
   tabs: new Set(), loaded: false, owns: k => POWER_KEYS.has(k),
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 30000); },
-  need() { this.tabs.add(activeTab); runSource(this, 30000); },   // the Power tab's tables use the switches and poles
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, RATES.powerNet); },
+  need() { this.tabs.add(activeTab); runSource(this, RATES.powerNet); },   // the Power tab's tables use the switches and poles
   async poll() {
     const [c, p, s, u, g, w] = await Promise.allSettled(["getCables", "getPowerPoles", "getSwitches", "getPowerUsage", "getGenerators", "getPower"].map(e => getJSON(e)));
     const ok = r => r.status === "fulfilled" ? r.value : null;
@@ -428,8 +428,11 @@ const PowerNet = {
     this.things = [...this.poles, ...this.switches, ...usage.filter(x => x.location && x.PowerInfo?.CircuitID >= 0).map(x => ({ location: x.location, circuits: [x.PowerInfo.CircuitID] })),
                    ...gens.filter(x => x.location && x.PowerInfo?.CircuitID >= 0).map(x => ({ location: x.location, circuits: [x.PowerInfo.CircuitID] }))];
     const dist2 = (t, q) => (t.location.x - q.x) ** 2 + (t.location.y - q.y) ** 2 + ((t.location.z - q.z) ** 2) / 4;
-    const near = q => { let best = null, bd = 2500 ** 2;   // within 25 m
-      for (const t of this.things) { const d = dist2(t, q); if (d < bd) { bd = d; best = t; } }
+    const R = 2500, squares = new Map(), sq = (x, y) => x * 65536 + y;   // within 25 m: only what's in the same 25 m square or the ones around it
+    for (const t of this.things) { const k = sq(Math.floor(t.location.x / R), Math.floor(t.location.y / R)), l = squares.get(k); l ? l.push(t) : squares.set(k, [t]); }
+    const near = q => { let best = null, bd = R ** 2; const qx = Math.floor(q.x / R), qy = Math.floor(q.y / R);
+      for (let x = qx - 1; x <= qx + 1; x++) for (let y = qy - 1; y <= qy + 1; y++)
+        for (const t of squares.get(sq(x, y)) || []) { const d = dist2(t, q); if (d < bd) { bd = d; best = t; } }
       return best; };
     // which side of a switch a wire end is on: the circuit it shares with whatever the other end touches. FRM doesn't
     // say which connector a wire uses, and the switch's facing doesn't tell either (checked against real saves).
@@ -511,8 +514,8 @@ function drawPowerLines(mv, keep) {
 }
 
 // Storage on any map: MapView({ storage: s => bool }) adds a layer per kind of storage (containers, boxes, fluid
-// buffers, Dimensional Depot uploaders, crates) with the ones the filter keeps. One shared poll every second of
-// getStorageInv (a big one: every 10 s) + getFluidBuffer + getCrateInv + getCloudInv (the depot's contents). getFluidBuffer, the slot counts
+// buffers, Dimensional Depot uploaders, crates) with the ones the filter keeps. One shared poll of
+// getStorageInv (a big one: every RATES.storage) + getFluidBuffer + getCrateInv + getCloudInv (the depot's contents). getFluidBuffer, the slot counts
 // and the depot limits need the newer FRM build; without them buffers are missing and slots are estimated.
 const STORAGE_TYPES = {   // ClassName -> [name, kind, slots (when FRM doesn't say), icon]
   Build_StorageContainerMk1_C: ["Storage Container", "items", 24],
@@ -539,7 +542,7 @@ const Storage = {
   attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, LIVE_MS); },
   start() { this.tabs.add(activeTab); runSource(this, LIVE_MS); },
   async poll() {
-    const [s, f, c, d] = await Promise.allSettled([getJSON("getStorageInv", 9), getJSON("getFluidBuffer"), getJSON("getCrateInv"), getJSON("getCloudInv")]);
+    const [s, f, c, d] = await Promise.allSettled([getJSON("getStorageInv"), getJSON("getFluidBuffer"), getJSON("getCrateInv"), getJSON("getCloudInv")]);
     const ok = r => r.status === "fulfilled" ? r.value : null;
     if (!ok(s) && !ok(f)) return;
     const items = inv => (inv || []).map(i => ({ name: i.Name, amount: i.Amount, stack: i.MaxAmount || 1 }));
@@ -597,7 +600,7 @@ function storageTip(s) {
 
 // Hypertubes on any map: MapView({ hypertubes: net => bool }) adds the tubes (hollow, like glass), their entrances
 // and the open ends a ride shoots out of (an arrow the way it points). One shared fetch of /hypertubes (server.py
-// works out the networks) every 30 s.
+// works out the networks).
 const TUBE_COLOR = "#e2e8f0";   // silver-white glass
 const hypertubeLayers = keep => [
   { key: "tubes", group: "Hypertubes", label: "Hypertubes", swatch: `background:linear-gradient(${TUBE_COLOR} 0 30%, #0d1013 30% 70%, ${TUBE_COLOR} 70%);height:6px`,
@@ -608,8 +611,8 @@ const hypertubeLayers = keep => [
 const Hyper = {
   tubes: [], entrances: [], networks: [], junctions: 0, loaded: false, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null,
   owns: k => k === "tubes" || k === "hents" || k === "hexits",
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 30000); },
-  start() { this.tabs.add(activeTab); runSource(this, 30000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, RATES.hypertubes); },
+  start() { this.tabs.add(activeTab); runSource(this, RATES.hypertubes); },
   async poll() {
     try { const r = await live("/hypertubes"); if (!r.ok) throw 0; Object.assign(this, await r.json()); }
     catch { return; }
@@ -700,8 +703,8 @@ const elevatorTip = o => { const parts = o.CurrentPhase || [], done = o.FullyUpg
 const FactorySrc = {
   prod: null, d: {}, sinks: null, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false,
   owns: k => ["machines", "gens", "hub", "elevator", "sinks"].includes(k),
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 5000); },
-  need() { this.tabs.add(activeTab); runSource(this, 5000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, RATES.machines); },
+  need() { this.tabs.add(activeTab); runSource(this, RATES.machines); },
   async poll() {
     const [p, tp, se, hub, sk] = await Promise.allSettled([Production.snapshot(), getJSON("getTradingPost"), getJSON("getSpaceElevator"), getJSON("getHUBTerminal"), Sink.sinks()]);
     const ok = r => r.status === "fulfilled" ? r.value : null;
@@ -736,7 +739,7 @@ const VehSrc = {
   async poll() {
     try {
       const [w, t, dr, ports] = await Promise.all([getJSON("getVehicles"), getJSON("getTrains").catch(() => []),
-        getJSON("getDrone").catch(() => []), getJSON("getDroneStation", 2.5).catch(() => null)]);
+        getJSON("getDrone").catch(() => []), getJSON("getDroneStation").catch(() => null)]);
       if (ports) Vehicles.setDronePorts(ports);
       this.list = w.map(Vehicles.fromWheeled).concat(t.map(Vehicles.fromTrain), dr.map(Vehicles.fromDrone)); this.loaded = true;
     } catch { return; }
@@ -772,10 +775,10 @@ const RESOURCE_LAYERS = () => [
 const ResSrc = {
   d: {}, maps: new Set(), tabs: new Set(), listeners: new Set(), timer: null, loaded: false, nodesAt: 0,
   owns: k => ["sloop", "sphere", "slug", "harddrive", "free", "tapped"].includes(k),
-  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, 10000); },
+  attach(mv) { this.maps.add(mv); if (this.loaded) this.push(mv); runSource(this, RATES.collectibles); },
   async poll() {
     // collectibles are picked up while you watch: every time; the nodes hardly change: once they're two minutes old
-    const eps = [...(Date.now() - this.nodesAt < 115000 ? [] : ["getResourceNode"]), "getArtifacts", "getPowerSlug", "getDropPod"], res = await Promise.allSettled(eps.map(e => getJSON(e)));
+    const eps = [...(Date.now() - this.nodesAt < RATES.nodes * 0.95 ? [] : ["getResourceNode"]), "getArtifacts", "getPowerSlug", "getDropPod"], res = await Promise.allSettled(eps.map(e => getJSON(e)));
     eps.forEach((e, i) => { if (res[i].status === "fulfilled" && (e !== "getDropPod" || validDropPods(res[i].value))) this.d[e] = res[i].value; });
     if (eps[0] === "getResourceNode" && res[0].status === "fulfilled") this.nodesAt = Date.now();
     this.loaded = true;

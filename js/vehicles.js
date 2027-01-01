@@ -1014,8 +1014,8 @@ const Vehicles = (() => {
   const showsNetwork = () => activeTab === "vehicles" || activeTab === "overview" ||
     MapView.all.some(mv => mv.tab === activeTab && NET_KEYS().some(k => mv.isOn(k)));
   pollStatic(); pollLines();
-  every(pollStatic, 60000, () => activeTab === "power" || showsNetwork());
-  every(pollLines, 60000, () => activeTab === "vehicles" || activeTab === "overview" ||
+  every(pollStatic, RATES.rails, () => activeTab === "power" || showsNetwork());
+  every(pollLines, RATES.rails, () => activeTab === "vehicles" || activeTab === "overview" ||
     MapView.all.some(mv => mv.tab === activeTab && ["vehPaths", "cartPaths", "rails"].some(k => mv.isOn(k))));
   every(async () => {
     const [ts, rs] = await Promise.allSettled([getJSON("getTruckStation"), getJSON("getTrainStation")]);

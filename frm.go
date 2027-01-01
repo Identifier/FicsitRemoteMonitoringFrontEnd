@@ -36,15 +36,9 @@ var blocked = map[string]bool{}
 var frmURL = "http://localhost:8080"
 
 const (
-	cacheS        = 0.9 // (pages ask for the small ones every second)
 	lastSaveS     = 300
 	offlineRetryS = 5
 )
-
-// Big replies are kept a little longer, so tabs, other pages and the recorder fetching them at different moments share
-// one request. 4 s, not 5: tabs poll these every 5 s and should still get a fresh copy each time.
-var slowCache = map[string]float64{"getFactory": 4, "getExtractor": 4, "getGenerators": 4, "getPowerUsage": 4, "getCables": 4,
-	"getPowerPoles": 4, "getStorageInv": 4, "getVehiclePaths": 4, "getBelts": 4, "getPipes": 4, "getResourceNode": 4, "getHypertube": 4}
 
 func setOf(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
@@ -329,8 +323,8 @@ func frm(ep string, maxAge float64) reply {
 		return reply{503, newBody([]byte(`{"error":"endpoint blocked (FRM_BLOCK)"}`)), 0}
 	}
 	if maxAge < 0 {
-		maxAge = cacheS
-		if s, ok := slowCache[ep]; ok {
+		maxAge = liveS * fresh
+		if s, ok := cacheFor[ep]; ok {
 			maxAge = s
 		}
 	}
@@ -341,7 +335,9 @@ func frm(ep string, maxAge float64) reply {
 	cacheMu.Lock()
 	hit, ok := cache[ep]
 	cacheMu.Unlock()
-	if ok && (time.Since(hit.t).Seconds() < maxAge || hit.done.After(came)) { // (or it came in while this one waited for it)
+	// (or it came in while this one waited for it, or hasn't been here as long as it took: whatever the rates say, the
+	// game gets to rest from a big one for as long as it worked on it)
+	if ok && (time.Since(hit.t).Seconds() < maxAge || hit.done.After(came) || time.Since(hit.done) < hit.done.Sub(hit.t)) {
 		return reply{hit.status, hit.body, 0}
 	}
 	lastMu.Lock()

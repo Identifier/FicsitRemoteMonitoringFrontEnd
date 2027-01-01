@@ -15,8 +15,6 @@ import (
 // splitters, mergers, lifts and floor holes) to the machines, storage and stations they start at. Belts don't report
 // their flow, so a machine's output is what it could send: anything split off on the way goes elsewhere too.
 
-const sinkEveryS = 60
-
 var passThrough = []string{"Splitter", "Merger", "Passthrough", "Hole"}
 
 type sinkFeed struct {
@@ -77,7 +75,7 @@ func sinkFeeds() (map[string]any, error) {
 		}
 		return map[string]any{"sinks": out, "traced": false}, nil
 	}
-	d2, err := fetchAll(30, "getFactory", "getExtractor")
+	d2, err := fetchAll(-1, "getFactory", "getExtractor")
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +106,7 @@ func sinkFeeds() (map[string]any, error) {
 		inv  []Amount
 	}
 	nameOf := map[string]named{} // storage / stations a belt can start at: name and what's in them
-	d3, _ := fetchAll(30, "?getStorageInv", "?getTruckStation", "?getTrainStation")
+	d3, _ := fetchAll(-1, "?getStorageInv", "?getTruckStation", "?getTrainStation")
 	for _, ep := range []string{"getStorageInv", "getTruckStation", "getTrainStation"} {
 		for _, b := range d3[ep] {
 			inv := b.Inventory
@@ -228,7 +226,7 @@ type cachedJSON struct {
 func (c *cachedJSON) get() (*Body, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.body == nil || time.Since(c.t) >= c.every-5*time.Second { // (pages ask every `every`: just before it's that old will do, or they'd get it a round late)
+	if c.body == nil || time.Since(c.t) >= c.every*9/10 { // (pages ask every `every`: just before it's that old will do, or they'd get it a round late)
 		v, err := c.build()
 		if err != nil {
 			return nil, err
@@ -242,16 +240,14 @@ func (c *cachedJSON) get() (*Body, error) {
 	return c.body, nil
 }
 
-var sinksCache = &cachedJSON{every: sinkEveryS * time.Second, build: sinkFeeds}
-var hyperCache = &cachedJSON{every: hyperEveryS * time.Second, build: hyperBuild}
+var sinksCache = &cachedJSON{every: secs(sinksS), build: sinkFeeds}
+var hyperCache = &cachedJSON{every: secs(hypertubesS), build: hyperBuild}
 
 // ---- hypertubes: networks, entrances, launch points --------------------------------------------------------
 // FRM lists tubes (curve + both ends), entrances (with power) and junctions, but not what connects to what, so
 // networks come from geometry like the belts: tube ends that meet, ends at the same entrance or junction, and ends
 // a few metres apart with nothing else near (a wall / floor hole between them). A tube end touching nothing is where
 // a ride shoots you out - the muzzle of a hypertube cannon - so those are listed with the angle they point at.
-
-const hyperEveryS = 30
 
 func d3(a, b Vec) float64 {
 	return math.Sqrt((a.X-b.X)*(a.X-b.X) + (a.Y-b.Y)*(a.Y-b.Y) + (a.Z-b.Z)*(a.Z-b.Z))
@@ -296,7 +292,7 @@ type hyperEnt struct {
 }
 
 func hyperBuild() (map[string]any, error) {
-	d, err := fetchAll(30, "getHypertube", "getHyperEntrance", "?getHyperJunctions")
+	d, err := fetchAll(-1, "getHypertube", "getHyperEntrance", "?getHyperJunctions")
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,7 @@
 "use strict";
 
 const Production = (() => {
-  const POLL_MS = 5000;
+  const POLL_MS = RATES.machines;
   const RANGES = [["10m", 10], ["1h", 60], ["6h", 360], ["24h", 1440]];
   // machine states, worst first; colours are status colours (each always shown with its label)
   const RUN_OK = 99;   // productivity (%) that counts as running fine; below it = "Running <99%"
@@ -151,10 +151,9 @@ const Production = (() => {
   }
 
   // machines + per-item totals, also used by the Overview tab
-  // maxAge (s): an older copy server.py already has will do (its history recorder fetches these every 15 s)
-  async function snapshot(maxAge) {
-    const [fac, ext, gens, ps] = await Promise.all([getJSON("getFactory", maxAge), getJSON("getExtractor", maxAge),
-      getJSON("getGenerators", maxAge).catch(() => []), getJSON("getProdStats", maxAge).catch(() => null)]);
+  async function snapshot() {
+    const [fac, ext, gens, ps] = await Promise.all([getJSON("getFactory"), getJSON("getExtractor"),
+      getJSON("getGenerators").catch(() => []), getJSON("getProdStats").catch(() => null)]);
     loadCycles();
     Pop.powerFree = [...fac, ...ext].some(m => m.IsProducing && m.PowerInfo?.CircuitID === -1 && plugged(m));
     const ms = fac.map(m => fromMachine(m, false)).concat(ext.map(m => fromMachine(m, true)));
@@ -600,8 +599,8 @@ const Production = (() => {
       if (!itemTable) init();
       pollHistory();
       timer = timer || every(poll, POLL_MS);
-      if (!this.histTimer) { pollExtractors(); this.histTimer = every(() => { pollHistory(); pollExtractors(); }, 15000); }
-      if (!recipeTimer) { pollRecipes(); recipeTimer = every(pollRecipes, 300000); }   // unlocks change rarely
+      if (!this.histTimer) { pollExtractors(); this.histTimer = every(() => { pollHistory(); pollExtractors(); }, RATES.productionHistory); }
+      if (!recipeTimer) { pollRecipes(); recipeTimer = every(pollRecipes, RATES.recipes); }   // unlocks change rarely
       return poll();
     },
     hide() { stopPoll(timer); stopPoll(this.histTimer); stopPoll(recipeTimer); timer = this.histTimer = recipeTimer = null; },
