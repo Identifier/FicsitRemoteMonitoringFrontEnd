@@ -123,18 +123,33 @@ func isLift(s *Obj) bool {
 }
 
 // building: something a belt / pipe network can end at. cat: 'p' production (machine / extractor), 'w' power
-// (generator), 'o' other.
+// (generator), 'o' other. recipe: what a machine makes (extractors: what they extract), "" if it has none.
+// station: a truck station, drone port, train station or freight platform (its belts can carry what the station holds).
 type building struct {
-	cat  byte
-	name string
-	id   string
-	box  box
+	cat     byte
+	name    string
+	id      string
+	recipe  string
+	box     box
+	station bool
 }
 
 type tag struct {
-	cat  byte
-	name string
-	id   string
+	cat     byte
+	name    string
+	id      string
+	recipe  string
+	station bool
+}
+
+// logiGroup: the buildings of one kind at a network's ends that run the same recipe, their count and, for all of them
+// together, what they produce and consume per minute (now, at most) of every item of that recipe.
+type logiGroup struct {
+	Name   string  `json:"name"`
+	Recipe string  `json:"recipe,omitempty"`
+	N      int     `json:"n"`
+	Prod   ordered `json:"prod,omitempty"`
+	Cons   ordered `json:"cons,omitempty"`
 }
 
 type unionFind []int
@@ -168,6 +183,7 @@ type logiNet struct {
 	P         bool        `json:"p"`
 	W         bool        `json:"w"`
 	Touches   ordered     `json:"touches"`
+	Groups    []logiGroup `json:"groups,omitempty"` // Touches by recipe: machine kind and recipe, with what each group makes and takes
 	St        []string    `json:"st"`
 	Buildings []string    `json:"buildings,omitempty"` // everything at its ends: machines, storage, stations, generators…
 	Items     []string    `json:"items,omitempty"`     // belts: what is put on it, most sources first
@@ -223,6 +239,33 @@ type logiLift struct {
 	Tk float64 `json:"tk,omitempty"`
 }
 
+// beltItems: a belt network that currently holds no item to name it (an empty container or a freight platform's
+// buffer between deliveries holds nothing to tell what it feeds) can still name every ingredient its machine
+// consumers take at their max rates (they are known while the machines sit idle). The count is how many consumers
+// take that ingredient, for ordering (a belt may carry several, like a sushi belt). Nothing when the network has
+// nothing feeding its start or no machine consumes at its end.
+func beltItems(touch map[tag]int, rates map[string]map[string][4]float64) map[string]int {
+	fed, items := false, map[string]int{}
+	for t, side := range touch {
+		if side&1 != 0 { // feeds the network: only storage or a station holds nothing to name it
+			fed = true
+			continue
+		}
+		if side&2 == 0 {
+			continue
+		}
+		for item, f := range rates[t.id] {
+			if f[3] > 0 { // 3: max consumed
+				items[item]++
+			}
+		}
+	}
+	if !fed || len(items) == 0 {
+		return nil
+	}
+	return items
+}
+
 // networks: segs: belts (conveyor lifts included: they're belt pieces that go up) or pipes; joiners: splitters /
 // mergers or junctions / pumps / valves; storage: IDs of storage buildings, listed per network as "st" so the page can
 // link a network to its storage. Segments without both end locations are skipped. gives: building ID -> the items it
@@ -234,6 +277,22 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	touch := map[int]map[tag]int{}      // network root -> buildings at its ends: 1 = feeding it, 2 = fed by it
 	carried := map[int]map[string]int{} // network root -> items put on it: how many buildings do (pipes: the fluid in them)
 	at := make([][]string, 2*len(segs)) // piece end (2 x piece + end) -> the buildings there
+	isStation := make(map[string]bool, len(buildings))
+	for _, b := range buildings {
+		if b.station {
+			isStation[b.id] = true
+		}
+	}
+	type stationFeed struct {
+		cap float64
+		ids map[string]bool
+	}
+	caps := pipeFlow
+	if kind == "belt" {
+		caps = beltIPM
+	}
+	stCap := map[int]map[string]*stationFeed{} // network root -> station kind -> its attached pieces' max throughput
+	stationCap := map[int]map[string]float64{} // network root -> station ID -> its attached pipes' max throughput
 	addTouch := func(i int, t tag, in bool) {
 		r := uf.find(i)
 		if touch[r] == nil {
@@ -244,6 +303,28 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			side = 1
 			for _, item := range gives[t.id] {
 				carried[r][item]++
+			}
+		}
+		if t.station && (kind == "pipe" || in) { // a station can feed the network up to what its attached belts or pipes carry
+			if c, ok := caps[tier(segs[i].Name)]; ok {
+				m := stCap[r]
+				if m == nil {
+					m = map[string]*stationFeed{}
+					stCap[r] = m
+				}
+				f := m[t.name]
+				if f == nil {
+					f = &stationFeed{ids: map[string]bool{}}
+					m[t.name] = f
+				}
+				f.cap += c
+				f.ids[t.id] = true
+				if kind == "pipe" {
+					if stationCap[r] == nil {
+						stationCap[r] = map[string]float64{}
+					}
+					stationCap[r][t.id] += c
+				}
 			}
 		}
 		touch[r][t] |= side
@@ -274,7 +355,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		byID := make(map[string]tag, len(buildings))
 		for _, b := range buildings {
-			byID[b.id] = tag{b.cat, b.name, b.id}
+			byID[b.id] = tag{b.cat, b.name, b.id, b.recipe, b.station}
 		}
 		first := map[string]int{}
 		type endTo struct {
@@ -389,7 +470,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		bentries := make([]boxEntry[tag], len(buildings))
 		for n, b := range buildings {
-			bentries[n] = boxEntry[tag]{tag{b.cat, b.name, b.id}, b.box}
+			bentries[n] = boxEntry[tag]{tag{b.cat, b.name, b.id, b.recipe, b.station}, b.box}
 		}
 		bgrid := newBoxGrid(bentries)
 		for k, e := range ends {
@@ -433,13 +514,41 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 	}
 	outNets := make([]*logiNet, 0, len(order))
+	type gkey struct{ recipe, name string } // a network's buildings of one kind running the same recipe
+	type gval struct {
+		n          int
+		prod, cons map[string][2]float64 // item -> now, at most, per minute, for all of them
+	}
 	for _, r := range order {
 		n := nets[r]
 		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
+		gs := map[gkey]*gval{}
 		n.St, n.Buildings = []string{}, []string{}
+		if kind == "belt" && len(carried[r]) == 0 {
+			carried[r] = beltItems(touch[r], rates)
+		}
 		for t, side := range touch[r] {
 			n.Buildings = append(n.Buildings, t.id)
 			names[t.name]++
+			gk := gkey{t.recipe, t.name}
+			gv := gs[gk]
+			if gv == nil {
+				gv = &gval{prod: map[string][2]float64{}, cons: map[string][2]float64{}}
+				gs[gk] = gv
+			}
+			gv.n++
+			for item, f := range rates[t.id] { // 0, 1: makes now, at most; 2, 3: takes now, at most
+				if f[0] != 0 || f[1] != 0 {
+					v := gv.prod[item]
+					v[0], v[1] = v[0]+f[0], v[1]+f[1]
+					gv.prod[item] = v
+				}
+				if f[2] != 0 || f[3] != 0 {
+					v := gv.cons[item]
+					v[0], v[1] = v[0]+f[2], v[1]+f[3]
+					gv.cons[item] = v
+				}
+			}
 			for k := range ends {
 				if t.cat == 'o' && (kind != "belt" || side&(1+k) != 0) { // a pipe flows either way
 					ends[k][t.name]++
@@ -472,6 +581,19 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 				}
 			}
 		}
+		// a station feeding the network can supply what its attached belts or pipes carry, at most. Only add it as a
+		// producer where a machine already makes the item, so a station-only network has no current-production rate to
+		// compare and keeps saying where its items come from.
+		for _, prod := range n.Prod {
+			for name, f := range stCap[r] {
+				v := prod[name]
+				if v == nil {
+					v = &[3]float64{}
+					prod[name] = v
+				}
+				v[0], v[1], v[2] = round(v[0], 2), round(v[1]+f.cap, 2), v[2]+float64(len(f.ids))
+			}
+		}
 		sort.Strings(n.St)
 		sort.Strings(n.Buildings)
 		nameOrder := mostFirst(names)
@@ -483,6 +605,27 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for i, name := range nameOrder {
 			n.Touches[i] = kv{name, names[name]}
 		}
+		n.Groups = make([]logiGroup, 0, len(gs))
+		for k, v := range gs {
+			g := logiGroup{Name: k.name, Recipe: k.recipe, N: v.n}
+			if len(v.prod) > 0 {
+				g.Prod = rateOrder(v.prod)
+			}
+			if len(v.cons) > 0 {
+				g.Cons = rateOrder(v.cons)
+			}
+			n.Groups = append(n.Groups, g)
+		}
+		sort.Slice(n.Groups, func(i, j int) bool { // the most of them first, as touches are
+			a, b := n.Groups[i], n.Groups[j]
+			if a.N != b.N {
+				return a.N > b.N
+			}
+			if a.Recipe != b.Recipe {
+				return a.Recipe < b.Recipe
+			}
+			return a.Name < b.Name
+		})
 		n.Len = round(n.Len, 0)
 		n.Box = [4]int64{iround(n.x0), iround(n.y0), iround(n.x1), iround(n.y1)}
 		outNets = append(outNets, n)
@@ -531,8 +674,8 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	}
 	// A belt is also a bottleneck if it carries less than the machines before it can make (those whose whole output
 	// it gets: no splitter between) or than the ones after it can take (those it alone feeds: no merger between),
-	// unless the machines at its other side, by any way, take or make no more than it carries. Storage, stations
-	// and sinks there have no such limit.
+	// unless the machines at its other side, by any way, take or make no more than it carries. Storage and sinks
+	// there have no such limit; a station feeding a belt can supply up to what that belt carries.
 	can := func(a int, same bool) (sum float64, limited bool) { // what the machines reached from piece end a make (end 0) or take (end 1) at most
 		limited = true
 		met := map[string]bool{}
@@ -542,6 +685,12 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 					continue
 				}
 				met[id] = true
+				if kind == "belt" && isStation[id] && a%2 == 0 { // a station feeding this piece can supply up to its tier
+					if c, ok := beltIPM[tier(segs[a/2].Name)]; ok {
+						sum, limited = sum+c, limited && c > 0
+						continue
+					}
+				}
 				v := 0.0
 				for item := range carried[uf.find(a/2)] {
 					v += rates[id][item][1+2*(a%2)]
@@ -562,7 +711,8 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	}
 	// A pipe flows either way. Where there is no way around it, it is also a bottleneck if it carries less than has to
 	// get through it: what the machines at one side make beyond what is taken there, as far as the other side takes
-	// more than is made there. Buffers and stations have no rate, so they count for nothing here.
+	// more than is made there. Buffers have no rate, so they count for nothing here; a station attached to a pipe can
+	// supply up to what its attached pipes carry on its side.
 	through := func(i int) float64 {
 		var spare [2]float64 // per side: made - taken, at most
 		met := map[string]int{}
@@ -573,7 +723,12 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 						return true // a building with a pipe at both sides
 					} else if !ok {
 						met[id] = e
-						for item := range carried[uf.find(i)] {
+						r := uf.find(i)
+						if kind == "pipe" && isStation[id] && stationCap[r][id] > 0 {
+							spare[e] += stationCap[r][id]
+							continue
+						}
+						for item := range carried[r] {
 							spare[e] += rates[id][item][1] - rates[id][item][3]
 						}
 					}
@@ -584,10 +739,6 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			}
 		}
 		return round(max(min(spare[0], -spare[1]), min(spare[1], -spare[0])), 2)
-	}
-	caps := pipeFlow
-	if kind == "belt" {
-		caps = beltIPM
 	}
 	out, lifts := make([]logiSeg, 0, len(segs)), []logiLift{}
 	for i := range segs {
@@ -646,6 +797,25 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		out = append(out, seg)
 	}
 	return out, lifts, outNets
+}
+
+// rateOrder: items with their rates (now, at most), the greatest at most first (then by name), rounded for the page
+func rateOrder(m map[string][2]float64) ordered {
+	items := make([]string, 0, len(m))
+	for item := range m {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if m[items[i]][1] != m[items[j]][1] {
+			return m[items[i]][1] > m[items[j]][1]
+		}
+		return items[i] < items[j]
+	})
+	out := make(ordered, len(items))
+	for i, item := range items {
+		out[i] = kv{item, [2]float64{round(m[item][0], 2), round(m[item][1], 2)}}
+	}
+	return out
 }
 
 // mostFirst: the names, the one counted most first
@@ -1210,6 +1380,19 @@ func computeLogistics() ([]byte, error) {
 			storage[store[i].ID] = true
 		}
 	}
+	station := map[string]bool{} // stations and a train station's freight platforms
+	for _, l := range [][]Obj{d["getTruckStation"], d["getDroneStation"], d["getTrainStation"]} {
+		for i := range l {
+			if l[i].ID != "" {
+				station[l[i].ID] = true
+			}
+			for _, p := range l[i].CargoInventory {
+				if p.ID != "" {
+					station[p.ID] = true
+				}
+			}
+		}
+	}
 	// other buildings a network can reach (storage, stations, sinks…), not the belt/pipe parts themselves
 	var other []Obj
 	for _, b := range append(append([]Obj{}, d["getPowerUsage"]...), store...) {
@@ -1228,17 +1411,24 @@ func computeLogistics() ([]byte, error) {
 		}
 	}
 	var buildings []building
+	// a machine's recipe by its display name; extractors name what they extract; FRM's placeholder (Desc_…) means none
+	recipeOf := func(b *Obj) string {
+		if b.Recipe == nil || strings.HasPrefix(*b.Recipe, "Desc_") {
+			return ""
+		}
+		return *b.Recipe
+	}
 	for _, l := range [][]Obj{fac, ext} {
 		for i := range l {
-			buildings = append(buildings, building{'p', l[i].Name, l[i].ID, boxOf(&l[i], 80)})
+			buildings = append(buildings, building{'p', l[i].Name, l[i].ID, recipeOf(&l[i]), boxOf(&l[i], 80), false})
 		}
 	}
 	for i := range gens {
-		buildings = append(buildings, building{'w', gens[i].Name, gens[i].ID, boxOf(&gens[i], 80)})
+		buildings = append(buildings, building{'w', gens[i].Name, gens[i].ID, "", boxOf(&gens[i], 80), false})
 	}
 	for i := range other {
 		if other[i].Location != nil && other[i].Name != "" {
-			buildings = append(buildings, building{'o', other[i].Name, other[i].ID, boxOf(&other[i], 80)})
+			buildings = append(buildings, building{'o', other[i].Name, other[i].ID, "", boxOf(&other[i], 80), station[other[i].ID]})
 		}
 	}
 	// what each building puts on a belt: a machine's or miner's products and whatever storage, a station or a freight

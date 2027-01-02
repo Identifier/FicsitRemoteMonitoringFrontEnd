@@ -27,6 +27,26 @@ function makeNetTab(kind) {
   // a cell's lines: the first three, then how many more (the rest are in its popup)
   const lines = l => l.slice(0, 3).join("<br>") + (l.length > 3 ? `<br><span class="muted sub">+${l.length - 3} more</span>` : "");
   const tierName = t => `<i class="sw-line" style="background:${COLOR[t]}"></i> Mk.${t}`, tiers = n => Object.entries(n.tiers).sort();
+  // what connects: the network's buildings by kind and recipe (older servers: by kind only), each group with what its
+  // machines make and take in all; the label names the recipe before the machine unless the machine's name says it
+  const connects = n => n.groups?.length ? n.groups : Object.entries(n.touches || {}).map(([name, n]) => ({ name, n }));
+  const groupLabel = g => { if (!g.recipe) return g.name;
+    const words = new Set(g.name.toLowerCase().split(/\s+/));
+    return g.recipe.split(/\s+/).some(w => words.has(w.toLowerCase())) ? g.name : `${g.recipe} ${g.name}`; };
+  const groupIcons = g => { const items = Object.keys(g.prod || {}); return (items.length ? items : [g.name]).map(x => icon(x, "icon sm")).join(""); };
+  const itemUnit = item => fluidSet.has(item) ? "m³/min" : "items/min";
+  // hover card: each group whole (so a group never shows half its recipe), as many as fit a card's height (it does not scroll)
+  const connectsTip = r => { const gs = connects(r);
+    if (!gs.length) return "";
+    const MAX = 18, out = []; let used = 0, shown = 0;
+    for (const g of gs) {
+      const items = [...Object.entries(g.prod || {}).map(([item, v]) => [item, v, "produces"]), ...Object.entries(g.cons || {}).map(([item, v]) => [item, v, "consumes"])];
+      if (used + 1 + items.length > MAX) break;
+      used += 1 + items.length; shown++;
+      out.push(Pop.row(`<b>${groupIcons(g)}${esc(groupLabel(g))}</b>`, `×${g.n}`, "mp-hi") +
+        items.map(([item, v, verb]) => Pop.row(`${icon(item, "icon sm")} ${esc(item)} <small>${verb}</small>`, rateText(v, itemUnit(item)))).join(""));
+    }
+    return Pop.head("Connects", { sub: "grouped by recipe · now / max per minute" }) + out.join("") + (shown < gs.length ? Pop.note(`+${gs.length - shown} more`) : ""); };
 
   // pipes: the fluid in each network (most of its pieces), worked out again when /logistics updates
   let fluidSrc = null, fluidOf = new Map();
@@ -286,10 +306,10 @@ Click to list them"><div class="t-label">${marked ? `<span class="warn-text">⚠
       { key: "feeds", label: "Feeds", minW: 102, val: r => feeds(r),
         filter: { value: r => feeds(r), noun: "feeds", all: () => Object.entries(FEEDS).map(([k, [l, c]]) => ({ value: k, label: `<i class="sw" style="background:${c}"></i> ${l}` })) }, cell: r => { const [l, c] = FEEDS[feeds(r)]; return `<span class="pill" style="color:${c};background:color-mix(in srgb, ${c} 14%, transparent)">${l}</span>`; },
         tip: r => FEEDS[feeds(r)][2] && Pop.note(FEEDS[feeds(r)][2], "") },
-      { key: "touches", label: "Connects", minW: 120, title: "Buildings at the ends of this network, storage included",
-        filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => Object.keys(r.touches)[0] || "",
-        cell: r => lines(Object.entries(r.touches).map(([k, n]) => `${icon(k, "icon sm")}${n} × ${esc(k)}`)) || `<span class="muted">nothing found</span>`,
-        tip: r => Object.entries(r.touches).map(([k, n]) => Pop.row(icon(k, "icon sm") + esc(k), `×${n}`)).join("") },
+      { key: "touches", label: "Connects", minW: 120, title: "Buildings at the ends of this network, storage included, grouped by recipe (same machines running different recipes are separate lines). Hover a row for what each group produces and consumes, now and at most",
+        filter: { value: r => Object.keys(r.touches), noun: "buildings", label: v => icon(v, "icon sm") + esc(v) }, val: r => { const g = connects(r)[0]; return g ? groupLabel(g) : ""; },
+        cell: r => lines(connects(r).map(g => `${groupIcons(g)}${g.n} × ${esc(groupLabel(g))}`)) || `<span class="muted">nothing found</span>`,
+        tip: connectsTip },
       { key: "tiers", label: "Tiers", minW: BELT ? 108 : 100, title: `The ${noun}s on this network by tier. Hover a row for what each tier carries`, filter: { value: r => Object.keys(r.tiers), noun: "tiers", all: () => TIERS.map(t => ({ value: String(t), label: `${tierName(t)} ${noun}s` })) },
         val: r => Math.min(...Object.keys(r.tiers).map(Number)), cell: r => lines(tiers(r).map(([t, c], i, a) => tierName(t) + (a.length > 1 ? ` ×${fmtNum(c)}` : ""))), tip: r => Pop.head("Tiers", { sub: "pieces · each carries" }) + tiers(r).map(([t, c]) => Pop.row(tierName(t), `×${fmtNum(c)} · ${fmtNum(RATE[t])}${Pop.unit(UNIT)}`)).join("") },
       { key: "cap", label: "Bottleneck", num: true, minW: 100, filter: { value: bnOf, noun: "", all: () => BN_VALUES.map((value, ord) => ({ value, ord })) }, tip: capTip,

@@ -61,7 +61,7 @@ func TestBeltItems(t *testing.T) {
 		return Obj{ID: id, Name: "Conveyor Belt Mk.1", Location0: &Vec{}, Location1: &Vec{}, ConnectedTo0: &from, ConnectedTo1: &to}
 	}
 	segs := []Obj{belt("b1", "smelter1", "merger"), belt("b2", "smelter2", "merger"), belt("b3", "merger", "constructor"), belt("b4", "constructor", "")}
-	buildings := []building{{'p', "Smelter", "smelter1", box{}}, {'p', "Smelter", "smelter2", box{}}, {'p', "Constructor", "constructor", box{}}}
+	buildings := []building{{'p', "Smelter", "smelter1", "Iron Ingot", box{}, false}, {'p', "Smelter", "smelter2", "Iron Ingot", box{}, false}, {'p', "Constructor", "constructor", "Iron Rod", box{}, false}}
 	gives := map[string][]string{"smelter1": {"Iron Ingot"}, "smelter2": {"Copper Ingot", "Iron Ingot"}, "constructor": {"Iron Rod"}}
 	// and its machines' rates are what they make of that at its start and take of it at its end
 	rates := map[string]map[string][4]float64{"smelter1": {"Iron Ingot": {20, 30, 0, 0}, "Iron Ore": {0, 0, 20, 30}}, "smelter2": {"Iron Ingot": {5, 30, 0, 0}},
@@ -85,7 +85,7 @@ func TestBeltItems(t *testing.T) {
 	want("second belt consumers", nets[1].Cons, nil)
 	// storage, stations and sinks have no rate: a network says which kinds put things on it and which it takes them to
 	segs = []Obj{belt("b1", "box", "splitter"), belt("b2", "splitter", "sink"), belt("b3", "splitter", "constructor")}
-	buildings = append(buildings, building{'o', "Storage Container", "box", box{}}, building{'o', "AWESOME Sink", "sink", box{}})
+	buildings = append(buildings, building{'o', "Storage Container", "box", "", box{}, false}, building{'o', "AWESOME Sink", "sink", "", box{}, false})
 	_, _, nets = networks("belt", segs, []Obj{{ID: "splitter"}}, buildings, nil, map[string][]string{"box": {"Wood"}}, nil)
 	if len(nets) != 1 || !slices.Equal(nets[0].From, []string{"Storage Container"}) || !slices.Equal(nets[0].To, []string{"AWESOME Sink"}) {
 		t.Fatalf("belt ends: %+v", nets)
@@ -171,7 +171,7 @@ func TestBottleneck(t *testing.T) {
 		}
 	}
 	// … or a belt that carries less than the machines before it can make or the ones after it can take
-	buildings := []building{{'p', "Miner Mk.3", "miner", box{}}, {'o', "Storage Container", "store", box{}}, {'p', "Smelter", "s1", box{}}, {'p', "Smelter", "s2", box{}}, {'p', "Smelter", "s3", box{}}, {'p', "Smelter", "small", box{}}}
+	buildings := []building{{'p', "Miner Mk.3", "miner", "Iron Ore", box{}, false}, {'o', "Storage Container", "store", "", box{}, false}, {'p', "Smelter", "s1", "Ore", box{}, false}, {'p', "Smelter", "s2", "Ore", box{}, false}, {'p', "Smelter", "s3", "Ore", box{}, false}, {'p', "Smelter", "small", "Ore", box{}, false}}
 	gives := map[string][]string{"miner": {"Ore"}, "store": {"Ore"}}
 	takes := map[string][4]float64{"Ore": {0, 0, 300, 300}}
 	rates := map[string]map[string][4]float64{"miner": {"Ore": {480, 480, 0, 0}}, "s1": takes, "s2": takes, "s3": takes, "small": {"Ore": {0, 0, 100, 100}}}
@@ -198,7 +198,7 @@ func TestBottleneck(t *testing.T) {
 		}
 	}
 	// … or a pipe that carries less than has to get through it, where there is no way around it
-	buildings = []building{{'p', "Oil Extractor", "well", box{}}, {'p', "Refinery", "r1", box{}}, {'p', "Refinery", "r2", box{}}, {'o', "Fluid Buffer", "tank", box{}}}
+	buildings = []building{{'p', "Oil Extractor", "well", "Oil", box{}, false}, {'p', "Refinery", "r1", "Oil", box{}, false}, {'p', "Refinery", "r2", "Oil", box{}, false}, {'o', "Fluid Buffer", "tank", "", box{}, false}}
 	rates = map[string]map[string][4]float64{"well": {"Oil": {600, 600, 0, 0}}, "r1": {"Oil": {0, 0, 300, 300}}, "r2": {"Oil": {0, 0, 300, 300}}}
 	oil := func(o Obj) Obj { o.Fluid = "Oil"; return o }
 	for _, c := range []struct {
