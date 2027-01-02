@@ -123,18 +123,30 @@ func isLift(s *Obj) bool {
 }
 
 // building: something a belt / pipe network can end at. cat: 'p' production (machine / extractor), 'w' power
-// (generator), 'o' other.
+// (generator), 'o' other. recipe: what a machine makes (extractors: what they extract), "" if it has none.
 type building struct {
-	cat  byte
-	name string
-	id   string
-	box  box
+	cat    byte
+	name   string
+	id     string
+	recipe string
+	box    box
 }
 
 type tag struct {
-	cat  byte
-	name string
-	id   string
+	cat    byte
+	name   string
+	id     string
+	recipe string
+}
+
+// logiGroup: the buildings of one kind at a network's ends that run the same recipe, their count and, for all of them
+// together, what they produce and consume per minute (now, at most) of every item of that recipe.
+type logiGroup struct {
+	Name   string  `json:"name"`
+	Recipe string  `json:"recipe,omitempty"`
+	N      int     `json:"n"`
+	Prod   ordered `json:"prod,omitempty"`
+	Cons   ordered `json:"cons,omitempty"`
 }
 
 type unionFind []int
@@ -168,6 +180,7 @@ type logiNet struct {
 	P         bool        `json:"p"`
 	W         bool        `json:"w"`
 	Touches   ordered     `json:"touches"`
+	Groups    []logiGroup `json:"groups,omitempty"` // Touches by recipe: machine kind and recipe, with what each group makes and takes
 	St        []string    `json:"st"`
 	Buildings []string    `json:"buildings,omitempty"` // everything at its ends: machines, storage, stations, generators…
 	Items     []string    `json:"items,omitempty"`     // belts: what is put on it, most sources first
@@ -316,7 +329,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		byID := make(map[string]tag, len(buildings))
 		for _, b := range buildings {
-			byID[b.id] = tag{b.cat, b.name, b.id}
+			byID[b.id] = tag{b.cat, b.name, b.id, b.recipe}
 		}
 		first := map[string]int{}
 		type endTo struct {
@@ -431,7 +444,7 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 		bentries := make([]boxEntry[tag], len(buildings))
 		for n, b := range buildings {
-			bentries[n] = boxEntry[tag]{tag{b.cat, b.name, b.id}, b.box}
+			bentries[n] = boxEntry[tag]{tag{b.cat, b.name, b.id, b.recipe}, b.box}
 		}
 		bgrid := newBoxGrid(bentries)
 		for k, e := range ends {
@@ -475,9 +488,15 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		}
 	}
 	outNets := make([]*logiNet, 0, len(order))
+	type gkey struct{ recipe, name string } // a network's buildings of one kind running the same recipe
+	type gval struct {
+		n          int
+		prod, cons map[string][2]float64 // item -> now, at most, per minute, for all of them
+	}
 	for _, r := range order {
 		n := nets[r]
 		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
+		gs := map[gkey]*gval{}
 		n.St, n.Buildings = []string{}, []string{}
 		if kind == "belt" && len(carried[r]) == 0 {
 			if item := beltItem(touch[r], rates); item != "" {
@@ -487,6 +506,25 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for t, side := range touch[r] {
 			n.Buildings = append(n.Buildings, t.id)
 			names[t.name]++
+			gk := gkey{t.recipe, t.name}
+			gv := gs[gk]
+			if gv == nil {
+				gv = &gval{prod: map[string][2]float64{}, cons: map[string][2]float64{}}
+				gs[gk] = gv
+			}
+			gv.n++
+			for item, f := range rates[t.id] { // 0, 1: makes now, at most; 2, 3: takes now, at most
+				if f[0] != 0 || f[1] != 0 {
+					v := gv.prod[item]
+					v[0], v[1] = v[0]+f[0], v[1]+f[1]
+					gv.prod[item] = v
+				}
+				if f[2] != 0 || f[3] != 0 {
+					v := gv.cons[item]
+					v[0], v[1] = v[0]+f[2], v[1]+f[3]
+					gv.cons[item] = v
+				}
+			}
 			for k := range ends {
 				if t.cat == 'o' && (kind != "belt" || side&(1+k) != 0) { // a pipe flows either way
 					ends[k][t.name]++
@@ -530,6 +568,27 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		for i, name := range nameOrder {
 			n.Touches[i] = kv{name, names[name]}
 		}
+		n.Groups = make([]logiGroup, 0, len(gs))
+		for k, v := range gs {
+			g := logiGroup{Name: k.name, Recipe: k.recipe, N: v.n}
+			if len(v.prod) > 0 {
+				g.Prod = rateOrder(v.prod)
+			}
+			if len(v.cons) > 0 {
+				g.Cons = rateOrder(v.cons)
+			}
+			n.Groups = append(n.Groups, g)
+		}
+		sort.Slice(n.Groups, func(i, j int) bool { // the most of them first, as touches are
+			a, b := n.Groups[i], n.Groups[j]
+			if a.N != b.N {
+				return a.N > b.N
+			}
+			if a.Recipe != b.Recipe {
+				return a.Recipe < b.Recipe
+			}
+			return a.Name < b.Name
+		})
 		n.Len = round(n.Len, 0)
 		n.Box = [4]int64{iround(n.x0), iround(n.y0), iround(n.x1), iround(n.y1)}
 		outNets = append(outNets, n)
@@ -693,6 +752,25 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		out = append(out, seg)
 	}
 	return out, lifts, outNets
+}
+
+// rateOrder: items with their rates (now, at most), the greatest at most first (then by name), rounded for the page
+func rateOrder(m map[string][2]float64) ordered {
+	items := make([]string, 0, len(m))
+	for item := range m {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if m[items[i]][1] != m[items[j]][1] {
+			return m[items[i]][1] > m[items[j]][1]
+		}
+		return items[i] < items[j]
+	})
+	out := make(ordered, len(items))
+	for i, item := range items {
+		out[i] = kv{item, [2]float64{round(m[item][0], 2), round(m[item][1], 2)}}
+	}
+	return out
 }
 
 // mostFirst: the names, the one counted most first
@@ -1275,17 +1353,24 @@ func computeLogistics() ([]byte, error) {
 		}
 	}
 	var buildings []building
+	// a machine's recipe by its display name; extractors name what they extract; FRM's placeholder (Desc_…) means none
+	recipeOf := func(b *Obj) string {
+		if b.Recipe == nil || strings.HasPrefix(*b.Recipe, "Desc_") {
+			return ""
+		}
+		return *b.Recipe
+	}
 	for _, l := range [][]Obj{fac, ext} {
 		for i := range l {
-			buildings = append(buildings, building{'p', l[i].Name, l[i].ID, boxOf(&l[i], 80)})
+			buildings = append(buildings, building{'p', l[i].Name, l[i].ID, recipeOf(&l[i]), boxOf(&l[i], 80)})
 		}
 	}
 	for i := range gens {
-		buildings = append(buildings, building{'w', gens[i].Name, gens[i].ID, boxOf(&gens[i], 80)})
+		buildings = append(buildings, building{'w', gens[i].Name, gens[i].ID, "", boxOf(&gens[i], 80)})
 	}
 	for i := range other {
 		if other[i].Location != nil && other[i].Name != "" {
-			buildings = append(buildings, building{'o', other[i].Name, other[i].ID, boxOf(&other[i], 80)})
+			buildings = append(buildings, building{'o', other[i].Name, other[i].ID, "", boxOf(&other[i], 80)})
 		}
 	}
 	// what each building puts on a belt: a machine's or miner's products and whatever storage, a station or a freight
