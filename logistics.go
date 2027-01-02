@@ -223,6 +223,48 @@ type logiLift struct {
 	Tk float64 `json:"tk,omitempty"`
 }
 
+// beltItem: a belt network that currently holds no item to name it (an empty container or a freight platform's
+// buffer between deliveries holds nothing to tell what it feeds) carries the one ingredient that every machine it
+// feeds consumes, if there is just one; "" if the network has nothing feeding its start, no machine consumes at its
+// end, or they share more than one ingredient (then it could be either). Machines' rates are known while they sit
+// idle, so the tables can show what they take at most even when the belt has run dry.
+func beltItem(touch map[tag]int, rates map[string]map[string][4]float64) string {
+	fed, shared := false, []string(nil)
+	for t, side := range touch {
+		if side&1 != 0 { // feeds the network: only storage or a station holds nothing to name it
+			fed = true
+			continue
+		}
+		if side&2 == 0 {
+			continue
+		}
+		var takes []string
+		for item, f := range rates[t.id] {
+			if f[3] > 0 { // 3: max consumed
+				takes = append(takes, item)
+			}
+		}
+		if len(takes) == 0 {
+			continue // storage, a station or a sink: no ingredient rates
+		}
+		if shared == nil {
+			shared = takes
+			continue
+		}
+		var both []string
+		for _, item := range shared {
+			if slices.Contains(takes, item) {
+				both = append(both, item)
+			}
+		}
+		shared = both
+	}
+	if fed && len(shared) == 1 {
+		return shared[0]
+	}
+	return ""
+}
+
 // networks: segs: belts (conveyor lifts included: they're belt pieces that go up) or pipes; joiners: splitters /
 // mergers or junctions / pumps / valves; storage: IDs of storage buildings, listed per network as "st" so the page can
 // link a network to its storage. Segments without both end locations are skipped. gives: building ID -> the items it
@@ -437,6 +479,11 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		n := nets[r]
 		names, ends := map[string]int{}, [2]map[string]int{{}, {}}
 		n.St, n.Buildings = []string{}, []string{}
+		if kind == "belt" && len(carried[r]) == 0 {
+			if item := beltItem(touch[r], rates); item != "" {
+				carried[r] = map[string]int{item: 1}
+			}
+		}
 		for t, side := range touch[r] {
 			n.Buildings = append(n.Buildings, t.id)
 			names[t.name]++
