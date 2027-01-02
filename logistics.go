@@ -274,7 +274,12 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 		cap float64
 		ids map[string]bool
 	}
-	stCap := map[int]map[string]*stationFeed{} // network root -> station kind -> its attached belts' max throughput
+	caps := pipeFlow
+	if kind == "belt" {
+		caps = beltIPM
+	}
+	stCap := map[int]map[string]*stationFeed{} // network root -> station kind -> its attached pieces' max throughput
+	stationCap := map[int]map[string]float64{} // network root -> station ID -> its attached pipes' max throughput
 	addTouch := func(i int, t tag, in bool) {
 		r := uf.find(i)
 		if touch[r] == nil {
@@ -286,7 +291,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			for _, item := range gives[t.id] {
 				carried[r][item]++
 			}
-			if kind == "belt" && t.station { // a station can feed the network up to what its attached belts carry
+		}
+		if t.station && (kind == "pipe" || in) { // a station can feed the network up to what its attached belts or pipes carry
+			if c, ok := caps[tier(segs[i].Name)]; ok {
 				m := stCap[r]
 				if m == nil {
 					m = map[string]*stationFeed{}
@@ -297,8 +304,14 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 					f = &stationFeed{ids: map[string]bool{}}
 					m[t.name] = f
 				}
-				f.cap += beltIPM[tier(segs[i].Name)]
+				f.cap += c
 				f.ids[t.id] = true
+				if kind == "pipe" {
+					if stationCap[r] == nil {
+						stationCap[r] = map[string]float64{}
+					}
+					stationCap[r][t.id] += c
+				}
 			}
 		}
 		touch[r][t] |= side
@@ -530,9 +543,9 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 				}
 			}
 		}
-		// a station feeding the network can supply what its attached belts carry, at most. Only add it as a producer
-		// where a machine already makes the item, so a station-only network has no current-production rate to compare
-		// and keeps saying where its items come from.
+		// a station feeding the network can supply what its attached belts or pipes carry, at most. Only add it as a
+		// producer where a machine already makes the item, so a station-only network has no current-production rate to
+		// compare and keeps saying where its items come from.
 		for _, prod := range n.Prod {
 			for name, f := range stCap[r] {
 				v := prod[name]
@@ -639,7 +652,8 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 	}
 	// A pipe flows either way. Where there is no way around it, it is also a bottleneck if it carries less than has to
 	// get through it: what the machines at one side make beyond what is taken there, as far as the other side takes
-	// more than is made there. Buffers and stations have no rate, so they count for nothing here.
+	// more than is made there. Buffers have no rate, so they count for nothing here; a station attached to a pipe can
+	// supply up to what its attached pipes carry on its side.
 	through := func(i int) float64 {
 		var spare [2]float64 // per side: made - taken, at most
 		met := map[string]int{}
@@ -650,7 +664,12 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 						return true // a building with a pipe at both sides
 					} else if !ok {
 						met[id] = e
-						for item := range carried[uf.find(i)] {
+						r := uf.find(i)
+						if kind == "pipe" && isStation[id] && stationCap[r][id] > 0 {
+							spare[e] += stationCap[r][id]
+							continue
+						}
+						for item := range carried[r] {
 							spare[e] += rates[id][item][1] - rates[id][item][3]
 						}
 					}
@@ -661,10 +680,6 @@ func networks(kind string, segs []Obj, joiners []Obj, buildings []building, stor
 			}
 		}
 		return round(max(min(spare[0], -spare[1]), min(spare[1], -spare[0])), 2)
-	}
-	caps := pipeFlow
-	if kind == "belt" {
-		caps = beltIPM
 	}
 	out, lifts := make([]logiSeg, 0, len(segs)), []logiLift{}
 	for i := range segs {
